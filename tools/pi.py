@@ -5,8 +5,9 @@ Usage:
     ./pi.py 'command'            # run command, print stdout/stderr
     echo 'cmds' | ./pi.py -       # read commands from stdin
 
-Connection defaults can be overridden with env vars:
-    PI_HOST (192.168.68.158), PI_USER (vic), PI_PASSWORD (alllivesmatter)
+Uses SSH key authentication by default (the workstation key is installed on
+the Pi). Set PI_PASSWORD only to fall back to password auth. Other overrides:
+PI_HOST (192.168.68.158), PI_USER (vic), PI_PORT (22).
 """
 import os
 import sys
@@ -15,7 +16,7 @@ import paramiko
 
 HOST = os.environ.get("PI_HOST", "192.168.68.158")
 USER = os.environ.get("PI_USER", "vic")
-PASSWORD = os.environ.get("PI_PASSWORD", "alllivesmatter")
+PASSWORD = os.environ.get("PI_PASSWORD")
 PORT = int(os.environ.get("PI_PORT", "22"))
 
 
@@ -33,8 +34,8 @@ def main():
         username=USER,
         password=PASSWORD,
         timeout=15,
-        allow_agent=False,
-        look_for_keys=False,
+        allow_agent=True,
+        look_for_keys=True,
     )
     try:
         stdin, stdout, stderr = client.exec_command(command, timeout=300)

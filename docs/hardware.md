@@ -113,6 +113,12 @@ signal. Either the microphone does not reach it, or the speaker produced no
 sound at that moment. The hiss Vic hears proves the amplifier is powered; it
 does not prove the Pi jack is reaching it.
 
+A 2024 recording made through the same USB adapter (`/home/vic/test.wav`)
+is also at noise-floor level (−73 dB mean, −45 dB peak), while
+`~/aiychatgpt/aiy/test.wav` contains loud audio (−6.5 dB peak, but not
+recognised as speech). That is weak evidence that the microphone path has not
+worked since the adapter was fitted.
+
 ## Test procedure for the next physical session
 
 1. `hw_check.py pins` → expect `LED 0`, `BUTTON 1`. Press the button: `BUTTON`
@@ -125,8 +131,19 @@ does not prove the Pi jack is reaching it.
    change with the pot points at amp self-noise or a ground loop.
 5. `hw_check.py record --seconds 5` while speaking normally at ~30 cm. A
    healthy cheap mic in a quiet room peaks around −35…−20 dB. Still ≈ −60 dB?
-   Then swap mic/adapter and try a TRS vs TRRS plug; some adapters only bias
-   the mic on the correct ring.
+   Isolate the fault:
+   * try a known-good mic/headset (e.g. phone earbuds with a mic) on the
+     adapter — works? then the jack mic or its plug is the problem;
+   * try the jack mic on a phone/PC — works there? then the adapter or its
+     bias is the problem;
+   * try TRS vs TRRS: some adapters expect the mic on a different ring;
+   * **cable loopback**: with a 3.5 mm male-male cable, connect the adapter’s
+     output to its own mic input, play a quiet tone to sink 32 and record —
+     if the tone appears, the ADC and adapter are fine and the microphone (or
+     its plug/bias) is the fault. No ears needed for this one.
+5b. Speaker isolation while the tone plays: turn the pot to zero (hiss gone?
+   then it is upstream), unplug the Pi jack from the amp (hiss remains? then
+   it is amp self-noise/power), and try the USB adapter’s output as the source.
 6. The combined test is `hw_check.py loop`: hold the button (LED on), speak,
    release (LED off), and the take is played back on the speaker. This
    exercises button + LED + mic + speaker in one go, which is exactly the

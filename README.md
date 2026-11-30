@@ -24,8 +24,8 @@ items marked “needs Vic” require ears, eyes or hands at the device.
 
 ## Quick start
 
-From this workstation (helper uses the password from `PI_PASSWORD`, default is
-the one Vic gave):
+From this workstation (SSH key auth is installed on the Pi; set `PI_PASSWORD`
+only if you need the password fallback):
 
 ```bash
 ./tools/pi.py 'hostname; aplay -l'
@@ -43,6 +43,7 @@ ssh vic@google.local
 /home/vic/km/hw_check.py loop            # hold button, speak, release, hear it back
 /home/vic/km/hw_check.py record --seconds 5    # mic level report
 /home/vic/km/hw_check.py play --volume 0.15    # 440 Hz test tone on the Pi jack
+pw-play /home/vic/km/tts_test.wav        # real Dutch TTS sentence on the speaker
 /home/vic/km/hw_check.py all             # everything in sequence
 ```
 
@@ -70,6 +71,11 @@ tools/hw_check.py         hardware self-test, runs on the Pi
   `~/aiychatgpt`.
 * The USB adapter is the microphone (`card 2`, “Device”). It also has a
   playback side, but nothing is connected to it as far as we know.
+* Cloud credentials were tested: the **OpenAI key is revoked** (HTTP 401), but
+  the Google service account still works. Google STT (`nl-BE`) and TTS
+  (`nl-BE`) completed a synthetic round trip
+  (“Hallo dit is een test van de kartonnen madame”). A Dutch TTS test WAV is
+  waiting at `/home/vic/km/tts_test.wav` for the speaker check.
 * Playback to the Pi’s 3.5 mm jack works from the software side (PipeWire
   reports no errors), and the old `/etc/asound.conf` already defaults ALSA
   playback to card 1.

@@ -62,7 +62,27 @@ systemctl --user disable aiychatgpt
   it was audible cannot be checked remotely. The mixer was left at its
   original −19.9 dB and the sink volume restored to 0.40 after the test.
 
-### GPIO
+### Cloud credentials (tested from the Pi)
+
+* OpenAI: `GET /v1/models` with `OPENAI_API_KEY` from `~/.env` returned **401
+  Incorrect API key** — the 2024 key is revoked. A new key is required for any
+  OpenAI route.
+* Google: `~/cloud_speech.json` is a service account
+  `voice-credentials@keen-inscriber-190216.iam.gserviceaccount.com`. It still
+  works:
+  * TTS `nl-BE` synthesized 2.8 s of speech (23 KB MP3 / 90 KB 16 kHz WAV);
+  * STT `nl-BE` transcribed that synthetic clip back as
+    “Hallo dit is een test van de kartonnen madame”.
+* The WAV is kept at `/home/vic/km/tts_test.wav` so the speaker can be tested
+  with a real Dutch sentence.
+* `~/assistant.json` (OAuth client for the same project) is untouched.
+
+### Old recordings
+
+`/home/vic/aiychatgpt/aiy/test.wav` contains loud audio (max −6.5 dB), but
+`/home/vic/test.wav` (8.25 s, 44.1 kHz, Sep 2024) is at −73 dB mean / −45 dB
+peak. That looks like a recording made with the same dead mic path, i.e. this
+may not be a new failure. Not conclusive, but worth knowing.
 
 * Added `tools/hw_check.py`, deployed to `/home/vic/km/hw_check.py`.
   It supports `pins`, `led`, `button`, `record`, `play` and `all`.
