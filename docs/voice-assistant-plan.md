@@ -92,7 +92,40 @@ option, and the Google project/credentials already exist.
   search, weather, home automation) covers most of it. Add MCP/tool calling
   once the voice loop is stable.
 
-## Recommendation
+## Hardware recommendation (2026-12-01)
+
+The current USB adapter is a fine **output** device now that its “Speaker”
+mixer is at 100%, but its microphone input/preamp is the weak point. Options,
+cheapest first:
+
+1. **ReSpeaker Lite, no-XIAO version (SKU 107990273, USB firmware)** — the best
+   fit for this box. XMOS XU316 with a dual digital mic array (far-field to
+   ~3 m), hardware interference cancellation, acoustic echo cancellation,
+   noise suppression and AGC; USB-C audio class (no kernel driver), 16 kHz max
+   mic rate, 3.5 mm headphone/line output, **5 W speaker amplifier with a
+   speaker connector**. Connect the original passive AIY speaker directly to
+   the speaker connector, plug USB-C into the Pi, and you can drop both the
+   cheap USB adapter and the GF1002 amplifier (and its hiss). The $29.90 kit
+   includes a XIAO ESP32S3 and ships with **I2S** firmware — for a Raspberry Pi
+   you want the cheaper standalone **no-XIAO** board with **USB** firmware.
+   Seeed’s FAQ explicitly lists Linux/Raspberry Pi support.
+2. **A used USB speakerphone** (Jabra Speak 410/510, Anker PowerConf S3,
+   EMEET) — ~€30–60 used. Best plug-and-play voice UX (mic array + speaker +
+   echo cancellation in one USB device), but it loses the cardboard-box look.
+3. **Keep the current adapter + a known-good electret mic** — cheapest (€5–15),
+   but the mono mic input and noisy preamp will remain the weak link. A phone
+   headset mic is a useful test, not a long-term answer.
+4. **WM8960-based Pi HATs** (ReSpeaker 2-Mic HAT, Waveshare WM8960) — neat on
+   paper, but they need a kernel overlay/DKMS driver that is fragile on
+   Raspberry Pi OS bookworm with kernel 6.12. Not recommended unless Seeed
+   confirms support for this kernel.
+
+Power: the Pi reported `throttled=0x50000` (under-voltage). Fix the 5 V supply
+(2.5 A, short thick cable) and power any amplifier board from a separate 5 V
+source. Under-voltage explains USB dropouts, reboots and possibly the PipeWire
+playback hang; do this before buying more audio hardware.
+
+
 
 Start with **A**, using:
 

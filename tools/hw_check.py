@@ -2,7 +2,19 @@
 """Kartonnen Madam hardware self-test (runs ON the Raspberry Pi).
 
 Exercises the console button (GPIO27, active low), the button LED (GPIO17),
-microphone capture (USB audio adapter) and speaker playback (on-board jack).
+microphone capture and speaker playback.
+
+Audio defaults (2026-12-01 wiring):
+  * microphone: USB adapter, ALSA card "Device"
+  * speaker:    USB adapter output (ALSA card "Device")
+  * backend:    ALSA direct (aplay/arecord).  PipeWire's pw-play hangs on this
+                full-speed USB adapter with PipeWire 1.2.7, so it is opt-in.
+
+Override with environment variables:
+  KM_BACKEND=alsa|pipewire   (default alsa)
+  KM_MIC_DEVICE=plughw:CARD=Device
+  KM_OUT_DEVICE=plughw:CARD=Device       (use plughw:CARD=Headphones for the Pi jack)
+  KM_SINK=<pipewire sink name/id>        (pipewire backend only)
 
 Examples
 --------
@@ -11,7 +23,8 @@ Examples
   ./hw_check.py button --seconds 15        # press the button while it runs
   ./hw_check.py loop                        # hold button, speak, release, hear it back
   ./hw_check.py record --seconds 5
-  ./hw_check.py play --freq 440 --seconds 1 --volume 0.15
+  ./hw_check.py play --freq 440 --seconds 1 --volume 0.3
+  ./hw_check.py cable-loop --seconds 5      # needs a 3.5 mm male-male cable
   ./hw_check.py all
 """
 import argparse
@@ -25,9 +38,9 @@ import time
 
 LED_PIN = 17
 BUTTON_PIN = 27
+BACKEND = os.environ.get("KM_BACKEND", "alsa").lower()
 MIC_DEVICE = os.environ.get("KM_MIC_DEVICE", "plughw:CARD=Device")
-# Empty = use the PipeWire default sink (kept on the Pi jack by the WirePlumber
-# rule in tools/51-usb-sink-low-priority.lua). Override with KM_SINK=name/id.
+OUT_DEVICE = os.environ.get("KM_OUT_DEVICE", "plughw:CARD=Device")
 SINK_NAME = os.environ.get("KM_SINK")
 
 
@@ -123,10 +136,7 @@ def cmd_loop(args):
             print(f"recorded {path}")
             _volumedetect(path)
             print("playing back …")
-            cmd = ["pw-play"]
-            if SINK_NAME:
-                cmd += ["--target", SINK_NAME]
-            subprocess.run(cmd + [path], check=False)
+            _play(path)
             if args.once:
                 break
     except KeyboardInterrupt:
@@ -135,7 +145,7 @@ def cmd_loop(args):
         GPIO.cleanup()
 
 
-
+def _volumedetect(path):
     out = subprocess.run(
         ["ffmpeg", "-hide_banner", "-i", path, "-af", "volumedetect", "-f", "null", "-"],
         capture_output=True,
@@ -149,7 +159,8 @@ def cmd_loop(args):
 def cmd_record(args):
     path = args.path or os.path.join(tempfile.gettempdir(), "km_mic.wav")
     seconds = max(1, int(round(args.seconds)))
-    print(f"Recording {seconds}s from {MIC_DEVICE} -> {path}")
+    print(f"Recording {seconds}s from {MIC_DEVICE} -> {path}", flush=True)
+    print("  speak now (normal volume, ~20 cm from the mic) …", flush=True)
     try:
         subprocess.run(
             ["arecord", "-D", MIC_DEVICE, "-c", "1", "-r", "48000",
@@ -173,16 +184,84 @@ def _ffmpeg_tone(freq, seconds, path):
     )
 
 
+def _play(path, volume=1.0):
+    """Play a WAV through ALSA (default) or PipeWire."""
+    if BACKEND == "pipewire":
+        cmd = ["pw-play", "--volume", f"{volume:.2f}"]
+        if SINK_NAME:
+            cmd += ["--target", SINK_NAME]
+        where = SINK_NAME or "default sink"
+    else:
+        if abs(volume - 1.0) > 0.001:
+            scaled = os.path.join(tempfile.gettempdir(), "km_scaled.wav")
+            subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                 "-i", path, "-af", f"volume={volume:.3f}", scaled],
+                check=True,
+            )
+            path = scaled
+        cmd = ["aplay", "-q", "-D", OUT_DEVICE]
+        where = OUT_DEVICE
+    print(f"Playing via {BACKEND} ({where}) …")
+    try:
+        rc = subprocess.run(cmd + [path], check=False, timeout=120).returncode
+        if rc != 0:
+            print(f"playback failed (exit {rc})")
+    except subprocess.TimeoutExpired:
+        print("playback timed out - device problem?")
+
+
 def cmd_play(args):
     path = args.path or os.path.join(tempfile.gettempdir(), "km_tone.wav")
     if not args.path:
         _ffmpeg_tone(args.freq, args.seconds, path)
-    print(f"Playing {path} to {SINK_NAME or 'default sink'} at volume {args.volume:.2f}")
-    cmd = ["pw-play", "--volume", f"{args.volume:.2f}"]
-    if SINK_NAME:
-        cmd += ["--target", SINK_NAME]
-    subprocess.run(cmd + [path], check=False)
+    where = OUT_DEVICE if BACKEND == "alsa" else (SINK_NAME or "default sink")
+    print(f"Playing {path} on {where} at volume {args.volume:.2f}")
+    _play(path, args.volume)
     print("done")
+
+
+def _band_level(path, freq):
+    out = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", path, "-af",
+         f"bandpass=f={freq}:width_type=h:w=100,volumedetect", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+    ).stderr
+    for line in out.splitlines():
+        if "max_volume" in line:
+            print("  " + line.strip().split("] ", 1)[-1])
+
+
+def cmd_cable_loop(args):
+    """Prove the adapter's ADC works, independently of the microphone."""
+    seconds = max(2, int(round(args.seconds)))
+    tone = os.path.join(tempfile.gettempdir(), "km_cable_tone.wav")
+    quiet = os.path.join(tempfile.gettempdir(), "km_cable_tone_quiet.wav")
+    rec_path = os.path.join(tempfile.gettempdir(), "km_cable_rec.wav")
+    _ffmpeg_tone(440, seconds, tone)
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", tone,
+         "-af", "volume=0.03", quiet],
+        check=True,
+    )
+    print("Cable loopback: connect a 3.5 mm male-male cable from the adapter's")
+    print("output (green) to its microphone input, then let this run.")
+    print(f"Recording {seconds}s while playing a quiet 440 Hz tone …")
+    rec = subprocess.Popen(
+        ["arecord", "-q", "-D", MIC_DEVICE, "-c", "1", "-r", "48000",
+         "-f", "S16_LE", "-d", str(seconds), rec_path]
+    )
+    time.sleep(0.4)
+    _play(quiet)
+    try:
+        rec.wait(timeout=seconds + 5)
+    except subprocess.TimeoutExpired:
+        rec.kill()
+    _volumedetect(rec_path)
+    _band_level(rec_path, 440)
+    print("  A 440 Hz peak well above the broadband floor means the ADC works;")
+    print("  then the microphone itself (or its plug/bias) is the fault.")
 
 
 def cmd_all(args):
@@ -224,9 +303,13 @@ def main():
     p = sub.add_parser("play", help="play a test tone on the speaker")
     p.add_argument("--freq", type=float, default=440)
     p.add_argument("--seconds", type=float, default=1.0)
-    p.add_argument("--volume", type=float, default=0.15)
+    p.add_argument("--volume", type=float, default=0.3)
     p.add_argument("--path", help="play this file instead of a generated tone")
     p.set_defaults(func=cmd_play)
+
+    p = sub.add_parser("cable-loop", help="prove the ADC with an output-to-mic cable")
+    p.add_argument("--seconds", type=float, default=5)
+    p.set_defaults(func=cmd_cable_loop)
 
     sub.add_parser("all", help="pins, LED, record, play, button").set_defaults(
         func=cmd_all

@@ -115,6 +115,40 @@ default:
 * capture: `arecord -D plughw:CARD=Device -c 1 -r 48000 -f S16_LE`
   (or `pw-record`, which uses the default source)
 
+## 2026-12-01 rewiring: USB adapter in and out
+
+Vic moved both ends to the USB adapter (C-Media `0d8c:0014`):
+
+```
+microphone ──► USB adapter mic input
+speaker (amplified) ◄── USB adapter output
+```
+
+The Pi’s 3.5 mm jack is no longer used. Card 2 “Speaker” was at 14/37
+(−23 dB), which explains why everything sounded faint; it is now 32–37/37.
+The Pi jack’s PCM was also raised from −19.9 dB to −6 dB.
+
+**PipeWire 1.2.7 regression:** `pw-play` to this USB sink hangs forever (killed
+by timeout), while `aplay -D plughw:CARD=Device` plays the same file and exits
+0. `paplay`/`aplay -D default` are fine for the Pi jack. The test tool
+therefore uses **ALSA direct** by default (`KM_BACKEND=alsa`), with
+`KM_BACKEND=pipewire` as an opt-in. This also fixes the “loop hangs during
+playback” symptom.
+
+**Under-voltage:** `vcgencmd get_throttled` returned `0x50000` on 2026-12-01
+(bit 16 = under-voltage occurred, bit 18 = throttling occurred). That can cause
+USB dropouts and spontaneous reboots; use a 5 V/2.5 A supply and do not power
+the GF1002 amplifier from the Pi’s 5 V rail.
+
+**Microphone:** the converter’s ADC is alive. `hw_check.py cable-loop` played a
+440 Hz tone through the adapter output while recording from its mic input and
+captured it at −2.5 dB mean / 0.0 dB peak (440 Hz band max −9.4 dB) — with **no
+cable fitted**, so this was acoustic or internal coupling. A normal `record`
+while speaking still read −70 dB. The remaining question is whether the mic is
+in the wrong jack (pink vs green), is a low-output/dynamic mic, or is not
+biased correctly; the controlled unplug tests in the next-session list settle
+it.
+
 ## Measurements on 2026-11-30
 
 | Test | Result | Reading |

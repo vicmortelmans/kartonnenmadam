@@ -16,8 +16,8 @@ items marked “needs Vic” require ears, eyes or hands at the device.
 | Network | Wi-Fi via the built-in `brcmfmac` (works now), `google.local`, SSH on |
 | Button | GPIO **27**, input with pull-up; idle = high (released) |
 | Button LED | GPIO **17**, output; idle = low (off) |
-| Microphone | USB audio adapter `0d8c:0014` (C-Media / Unitek Y-247A), capture at noise floor — needs a spoken test |
-| Speaker | On-board 3.5 mm jack, ALSA card 1 `Headphones`; software playback OK |
+| Microphone | USB adapter `0d8c:0014` (C-Media / Unitek Y-247A); ADC confirmed working, mic path still under test |
+| Speaker | USB adapter output → amplified speaker; Pi jack unused. “Speaker” mixer raised from −23 dB to ~0 dB |
 | Old software | `aiychatgpt` user service was running; **stopped + disabled**, files kept |
 | Updates | 532 packages upgraded, 94 new, 4 removed; `dpkg` clean, rebooted onto 6.12 |
 | Audio routing | PipeWire 1.2.7; default sink pinned to the Pi jack by a WirePlumber rule |
@@ -42,8 +42,8 @@ ssh vic@google.local
 /home/vic/km/hw_check.py button --seconds 15   # press the button while it watches
 /home/vic/km/hw_check.py loop            # hold button, speak, release, hear it back
 /home/vic/km/hw_check.py record --seconds 5    # mic level report
-/home/vic/km/hw_check.py play --volume 0.15    # 440 Hz test tone on the Pi jack
-pw-play /home/vic/km/tts_test.wav        # real Dutch TTS sentence on the speaker
+/home/vic/km/hw_check.py play --volume 0.4    # 440 Hz on the USB adapter output
+/home/vic/km/hw_check.py play --path /home/vic/km/tts_test.wav --volume 0.8   # Dutch TTS
 /home/vic/km/hw_check.py all             # everything in sequence
 ```
 
