@@ -26,9 +26,9 @@ import time
 LED_PIN = 17
 BUTTON_PIN = 27
 MIC_DEVICE = os.environ.get("KM_MIC_DEVICE", "plughw:CARD=Device")
-SINK_NAME = os.environ.get(
-    "KM_SINK", "alsa_output.platform-bcm2835_audio.stereo-fallback"
-)
+# Empty = use the PipeWire default sink (kept on the Pi jack by the WirePlumber
+# rule in tools/51-usb-sink-low-priority.lua). Override with KM_SINK=name/id.
+SINK_NAME = os.environ.get("KM_SINK")
 
 
 def _gpio():
@@ -123,7 +123,10 @@ def cmd_loop(args):
             print(f"recorded {path}")
             _volumedetect(path)
             print("playing back …")
-            subprocess.run(["pw-play", "--target", SINK_NAME, path], check=False)
+            cmd = ["pw-play"]
+            if SINK_NAME:
+                cmd += ["--target", SINK_NAME]
+            subprocess.run(cmd + [path], check=False)
             if args.once:
                 break
     except KeyboardInterrupt:
@@ -145,11 +148,12 @@ def cmd_loop(args):
 
 def cmd_record(args):
     path = args.path or os.path.join(tempfile.gettempdir(), "km_mic.wav")
-    print(f"Recording {args.seconds}s from {MIC_DEVICE} -> {path}")
+    seconds = max(1, int(round(args.seconds)))
+    print(f"Recording {seconds}s from {MIC_DEVICE} -> {path}")
     try:
         subprocess.run(
             ["arecord", "-D", MIC_DEVICE, "-c", "1", "-r", "48000",
-             "-f", "S16_LE", "-d", str(args.seconds), path],
+             "-f", "S16_LE", "-d", str(seconds), path],
             check=True,
         )
     except subprocess.CalledProcessError as exc:
@@ -173,10 +177,11 @@ def cmd_play(args):
     path = args.path or os.path.join(tempfile.gettempdir(), "km_tone.wav")
     if not args.path:
         _ffmpeg_tone(args.freq, args.seconds, path)
-    print(f"Playing {path} to {SINK_NAME} at volume {args.volume:.2f}")
-    subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@",
-                    f"{args.volume:.2f}"], check=False)
-    subprocess.run(["pw-play", "--target", SINK_NAME, path], check=False)
+    print(f"Playing {path} to {SINK_NAME or 'default sink'} at volume {args.volume:.2f}")
+    cmd = ["pw-play", "--volume", f"{args.volume:.2f}"]
+    if SINK_NAME:
+        cmd += ["--target", SINK_NAME]
+    subprocess.run(cmd + [path], check=False)
     print("done")
 
 

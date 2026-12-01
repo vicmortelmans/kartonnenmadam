@@ -29,8 +29,10 @@ Chromium/VLC/CUPS/LibreOffice, `apt-get install --no-install-recommends`
 what is needed, disable `lightdm`, bluetooth, avahi if unused. Expect to
 recover 2–4 GB and shorter updates. Not urgent.
 
-Kernel/firmware are from May 2024; the apt upgrade brings the current bookworm
-kernel. `rpi-update` is **not** recommended (unstable firmware branch).
+Kernel/firmware are now **6.12.115 + raspi-firmware 2026-09-15** (the upgrade
+crossed from the May-2024 6.6.31 kernel). `rpi-update` is **not** recommended
+(unstable firmware branch). The nightly 04:00 reboot cron fired during the
+first upgrade; stop that timer before doing another long upgrade.
 
 ## 2. Audio stack: PipeWire with explicit names
 
@@ -48,10 +50,11 @@ Rules for new code:
     (or ALSA `plughw:CARD=Device`)
   * speaker: `alsa_output.platform-bcm2835_audio.stereo-fallback`
     (or ALSA `plughw:CARD=Headphones`)
+* The 2024 `/etc/asound.conf` (both defaults → card 1) is **gone** (backup at
+  `/etc/asound.conf.2024.bak`). ALSA’s default now goes through PipeWire, so
+  `arecord`/`aplay`/`mpg123` follow the PipeWire default source/sink. Verified
+  on 2026-11-30.
 * Keep `wpctl set-default 68` (Pi jack) as the default sink. Already done.
-* Do not add capture to `/etc/asound.conf`; leave legacy `mpg123` playback at
-  card 1 and use explicit `-D` for `arecord`. If an `asym` default is wanted
-  later, test that it does not grab the hardware away from PipeWire.
 * Set the mixer once at boot (`PCM` around 0 dB, or −6 dB for headroom) instead
   of leaving it at −19.9 dB, otherwise speech will be quiet even with a good
   mic. Use `alsactl store` or a systemd oneshot.

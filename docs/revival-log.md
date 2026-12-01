@@ -1,3 +1,39 @@
+## 2026-12-01, after the nightly reboot
+
+The Pi has a root cron entry `0 4 * * * /sbin/shutdown -r +5`, so it rebooted at
+04:06 **while `dpkg` was still finishing**. It came back on the new kernel
+(6.12.115+rpt-rpi-v8) with SSH and Wi-Fi intact. The only packages left
+unconfigured were the Google Cloud CLI and its anthoscli add-on: `gcloud
+version` segfaults (exit 139) with version 594.0.1, so both were purged (592 MB
+freed). Nothing else uses them; the Python service account still worked in the
+tests above.
+
+Post-upgrade state:
+
+* `dpkg --audit` empty, `apt-get -f install` → 0 to do, `apt-get upgrade` → 0.
+* PipeWire is now **1.2.7** (was 0.3.65), WirePlumber 0.4.13.
+* The Pi jack’s node was renamed by the kernel upgrade:
+  `alsa_output.platform-3f00b840.mailbox.stereo-fallback` (was
+  `alsa_output.platform-bcm2835_audio.stereo-fallback`). That is why the saved
+  default sink no longer matched after reboot and the USB sink (priority 1009)
+  took over again.
+* Fixed robustly with
+  `~/.config/wireplumber/main.lua.d/51-usb-sink-low-priority.lua`
+  (source: `tools/51-usb-sink-low-priority.lua`): the unused USB playback sink
+  gets `priority.session = 100`, so the Pi jack (1000) is always the default.
+  Verified after `systemctl --user restart wireplumber`.
+* The upgrade installed the real `pulseaudio` package and enabled its **user**
+  service/socket. They were masked (`systemctl --user mask pulseaudio.service
+  pulseaudio.socket`); PipeWire’s PulseAudio server remains the one in use
+  (`pactl info` → “PulseAudio (on PipeWire 1.2.7)”).
+* `apt-get autoremove` removed leftover QML/v4l2 packages; `apt-get clean`
+  cleared the 1.1 GB archive cache. Disk: 6.5 GB used, 20 GB free.
+* Re-checked after reboot: `pinctrl` still shows GPIO17 output/low and GPIO27
+  input/high; `hw_check.py pins` works; `pw-play`/`ffmpeg` work.
+
+Lesson for next time: disable that 04:00 reboot cron before a long upgrade, or
+run the upgrade in a maintenance window.
+
 # Revival log
 
 ## 2026-11-30, night session (remote)
@@ -61,6 +97,27 @@ systemctl --user disable aiychatgpt
 * Playback to the jack accepted a generated 440 Hz WAV without error; whether
   it was audible cannot be checked remotely. The mixer was left at its
   original −19.9 dB and the sink volume restored to 0.40 after the test.
+
+### ALSA default routing fixed
+
+`/etc/asound.conf` forced both playback and capture to card 1. Playback was
+fine (card 1 is the speaker), but capture pointed at a card with no capture
+stream, which is exactly the 2024 `capture slave is not defined` error. The old
+`aiy.voice.audio` helper calls `arecord -D default`, so the legacy app could
+never reach the USB microphone.
+
+The file was backed up to `/etc/asound.conf.2024.bak` and removed. ALSA’s
+default now goes through the PulseAudio-compatible PipeWire plugin. Verified:
+
+```bash
+arecord -D default -c 1 -r 48000 -f S16_LE -d 3 /tmp/defcap.wav   # records
+aplay -D default /tmp/tone440.wav                                # exit 0
+paplay /tmp/tone440.wav                                          # exit 0
+aplay -L | head -4   # default: Playback/recording through the PulseAudio sound server
+```
+
+This makes `mpg123`, `aplay` and `arecord` (and the legacy `aiy` code) follow
+the PipeWire default devices: speaker = Pi jack, microphone = USB adapter.
 
 ### Cloud credentials (tested from the Pi)
 

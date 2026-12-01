@@ -1,0 +1,40 @@
+# Example configuration for the future ~/voicekit app.
+# Copy to ~/.config/voicekit/config.toml and fill in what you use.
+# Secrets (API keys) do NOT belong here: put them in ~/.config/voicekit/env
+# with mode 600, or in the systemd unit's EnvironmentFile.
+
+[hardware]
+# wiring confirmed by hw_check.py
+led_gpio = 17
+button_gpio = 27
+button_active_low = true
+
+# address devices by name, never by card number
+speaker = "alsa_output.platform-bcm2835_audio.stereo-fallback"
+microphone = "alsa_input.usb-C-Media_Electronics_Inc._USB_Audio_Device-00.mono-fallback"
+record_rate = 48000      # the USB adapter's native rate
+record_channels = 1
+stt_rate = 16000         # what most STT APIs want
+
+[assistant]
+language = "nl-BE"
+# keep the persona short; long prompts cost tokens and slow the first token
+system_prompt = "Je bent de Kartonnen Madam, een behulpzame Nederlandse spraakassistent. Antwoord kort en spreektaal."
+
+[stt]
+provider = "groq"        # groq | google | openai
+# model = "whisper-large-v3-turbo"
+
+[llm]
+provider = "gemini"      # gemini | openai | groq
+# model = "<current cheap small model>"
+max_history_messages = 12
+
+[tts]
+provider = "google"      # google | piper | openai
+voice = ""               # empty = service default for nl-BE
+# piper_model = "/home/vic/piper/nl_BE-nathalie-x_low.onnx"
+
+[game]
+# command vocabulary handled locally, without the LLM
+commands = ["links", "rechts", "vooruit", "achteruit", "spring", "stop", "ja", "nee"]

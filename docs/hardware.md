@@ -64,38 +64,56 @@ Mixer state found:
 * card 2: `Mic Capture Switch` on, `Mic Capture Volume` 35/35 (+23 dB),
   `Auto Gain Control` on, `Speaker Playback` 14/37 (−23 dB, unused).
 
-PipeWire 0.3.65 + WirePlumber is the sound server. Initially its **default
-sink was the USB adapter**, which is wrong for this wiring; it is now set to
-the Pi jack:
+PipeWire + WirePlumber is the sound server (1.2.7 / 0.4.13 after the
+2026-11-30 upgrade). Initially its **default sink was the USB adapter**, which
+is wrong for this wiring. Setting `wpctl set-default` once was not enough: the
+kernel upgrade renamed the Pi-jack node from
+`alsa_output.platform-bcm2835_audio.stereo-fallback` to
+`alsa_output.platform-3f00b840.mailbox.stereo-fallback`, so the saved default
+no longer matched and the USB sink (priority 1009 > 1000) won again.
+
+Fixed with `tools/51-usb-sink-low-priority.lua`, installed as
+`~/.config/wireplumber/main.lua.d/51-usb-sink-low-priority.lua`: it gives the
+unused USB playback sink `priority.session = 100`, so the Pi jack is always the
+default, whatever the platform node name becomes. Verify with:
 
 ```bash
-wpctl set-default 68     # 68 = alsa_output.platform-bcm2835_audio.stereo-fallback
-wpctl status
+wpctl status                     # * marks the default sink
+wpctl get-volume @DEFAULT_AUDIO_SINK@
+systemctl --user restart wireplumber   # after editing the rule
 ```
 
-WirePlumber stores that in `~/.local/state/wireplumber/`, so it survives a
-reboot.
-
-`/etc/asound.conf` (from 2024) still says:
+`/etc/asound.conf` (from 2024) used to force the ALSA default to card 1:
 
 ```
 defaults.pcm.card 1
 defaults.ctl.card 1
 ```
 
-That is right for playback (`mpg123`, `aplay`) but wrong for capture: the
-default capture device then points at a card with no capture stream. The 2024
-log even mentions `capture slave is not defined`. For new code use explicit
-device names rather than fudging this file:
+That is right for playback (`mpg123`, `aplay`) but **wrong for capture**: the
+default capture device pointed at a card with no capture stream, which is the
+`capture slave is not defined` error from the 2024 log, and it is why the old
+`aiy.voice.audio` code (`arecord -D default`) could never reach the USB mic.
 
-* playback: `pw-play --target alsa_output.platform-bcm2835_audio.stereo-fallback FILE`
-  or ALSA `plughw:CARD=Headphones`
-* capture:  `arecord -D plughw:CARD=Device -c 1 -r 48000 -f S16_LE`
-  or PipeWire’s default source (already the USB mic)
+That file was **removed on 2026-11-30** (backup: `/etc/asound.conf.2024.bak`).
+ALSA’s default now goes through the PulseAudio-compatible PipeWire plugin:
+playback to the default sink (Pi jack), capture from the default source (USB
+mic). Verified:
 
-If legacy tools must keep working, replace the two defaults with an `asym`
-default (playback → card 1, capture → card 2). Not done yet, because it forces
-apps to bypass PipeWire.
+```
+arecord -D default …   → records, noise floor as expected
+aplay -D default …     → exit 0
+paplay …               → exit 0
+aplay -L               → "default: Playback/recording through the PulseAudio sound server"
+```
+
+New code should still use explicit device names rather than relying on the
+default:
+
+* playback: `pw-play FILE` (default sink), `aplay -D default FILE`, or an
+  explicit `plughw:CARD=Headphones`
+* capture: `arecord -D plughw:CARD=Device -c 1 -r 48000 -f S16_LE`
+  (or `pw-record`, which uses the default source)
 
 ## Measurements on 2026-11-30
 
@@ -108,10 +126,12 @@ apps to bypass PipeWire.
 | 50 Hz band during the same take | mean −80 dB, max −73 dB | ordinary low-level noise |
 | Playback of 440 Hz to card 1 | `pw-play` exits 0, no ALSA error | software path OK, audibility unknown |
 
-Interpretation: the ADC is alive (it produces dither/noise) but sees no
-signal. Either the microphone does not reach it, or the speaker produced no
-sound at that moment. The hiss Vic hears proves the amplifier is powered; it
-does not prove the Pi jack is reaching it.
+Interpretation: no microphone signal was observed. Be careful, though: the
+recordings were made at night in a silent room, and a healthy low-gain mic in
+a silent room can legitimately peak around −60 dB. The acoustic loopback is
+only conclusive if the speaker was actually audible (the analog pot may have
+been at zero). Hence the spoken test and the cable loopback in the procedure
+below; only those separate “quiet room” from “dead input”.
 
 A 2024 recording made through the same USB adapter (`/home/vic/test.wav`)
 is also at noise-floor level (−73 dB mean, −45 dB peak), while

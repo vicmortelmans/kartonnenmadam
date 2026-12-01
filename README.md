@@ -12,15 +12,15 @@ items marked “needs Vic” require ears, eyes or hands at the device.
 | Item | State on 2026-11-30 |
 |---|---|
 | Board | Raspberry Pi 3 Model B rev 1.2, 1 GB RAM, 28 GB SD card |
-| OS | Raspberry Pi OS 64-bit **bookworm** (Debian 12), kernel 6.6.31 |
+| OS | Raspberry Pi OS 64-bit **bookworm** (Debian 12), now kernel **6.12.115** after the 2026-11-30 upgrade |
 | Network | Wi-Fi via the built-in `brcmfmac` (works now), `google.local`, SSH on |
 | Button | GPIO **27**, input with pull-up; idle = high (released) |
 | Button LED | GPIO **17**, output; idle = low (off) |
-| Microphone | USB audio adapter `0d8c:0014` (C-Media / Unitek Y-247A), capture **silent** |
+| Microphone | USB audio adapter `0d8c:0014` (C-Media / Unitek Y-247A), capture at noise floor — needs a spoken test |
 | Speaker | On-board 3.5 mm jack, ALSA card 1 `Headphones`; software playback OK |
 | Old software | `aiychatgpt` user service was running; **stopped + disabled**, files kept |
-| Updates | 141 packages pending; upgrade run started this night |
-| Audio routing | PipeWire default sink was the USB adapter; **changed to the Pi jack** |
+| Updates | 532 packages upgraded, 94 new, 4 removed; `dpkg` clean, rebooted onto 6.12 |
+| Audio routing | PipeWire 1.2.7; default sink pinned to the Pi jack by a WirePlumber rule |
 
 ## Quick start
 
@@ -54,9 +54,11 @@ README.md                 this file, status + what to do next
 docs/hardware.md          wiring, pins, audio devices, measurements, test plan
 docs/revival-log.md       chronological log of what was done this night
 docs/roadmap.md           OS/software plan and housekeeping decisions
+docs/upgrade-recovery.md  what was upgraded and how to recover if it bricks
 docs/voice-assistant-plan.md   STT/LLM/TTS architecture, services, costs, phases
 tools/pi.py               run a command on the Pi over SSH (paramiko)
 tools/hw_check.py         hardware self-test, runs on the Pi
+examples/voicekit.toml    proposed config for the future voicekit app
 ```
 
 ## What was found (short version)
@@ -77,21 +79,24 @@ tools/hw_check.py         hardware self-test, runs on the Pi
   (“Hallo dit is een test van de kartonnen madame”). A Dutch TTS test WAV is
   waiting at `/home/vic/km/tts_test.wav` for the speaker check.
 * Playback to the Pi’s 3.5 mm jack works from the software side (PipeWire
-  reports no errors), and the old `/etc/asound.conf` already defaults ALSA
-  playback to card 1.
+  reports no errors). The old `/etc/asound.conf` was removed: it forced the
+  ALSA default to card 1, which broke default capture; ALSA now routes through
+  PipeWire, so `arecord`/`aplay`/`mpg123` defaults match the hardware.
 * **Capture measured only −73 dB mean / −61 dB peak** over several takes
-  (mono and stereo, AGC on and direct ALSA). That is the converter’s noise
-  floor, not a room with a live microphone. A 440 Hz tone played through the
-  speaker was not picked up either (−81 dB in the 440 Hz band). So either the
-  mic does not reach the ADC (plug/wiring/bias) or the speaker path is silent
-  at the same time; the acoustic loopback test cannot distinguish the two
-  without ears at the device.
+  (mono and stereo, AGC on and direct ALSA). That is consistent with the
+  converter’s noise floor, but also with a healthy low-gain mic in a silent
+  room at night. A 440 Hz tone played through the speaker was not picked up
+  either (−81 dB in the 440 Hz band), but the analog pot may have been at zero.
+  A spoken test and a cable loopback are needed to tell “quiet room” from “dead
+  input”.
 * The tone may simply have been inaudible: the analog volume pot is in the
   chain and its position is unknown, and the Pi mixer was at −19.9 dB.
-* Security note: the old OpenAI key in `~/.env` also appears in
-  `home.org_archive`, and the Google OAuth client secret sits in
-  `~/assistant.json`. Rotate/revoke before putting this device back on the
-  network as an always-on assistant.
+* Security note: the old OpenAI key in `~/.env` is **already revoked**
+  (HTTP 401) and also appears in `home.org_archive`; it just needs replacing,
+  not rotating. The Google service-account key (`~/cloud_speech.json`) and OAuth
+  client secret (`~/assistant.json`) still work and are sensitive — keep them
+  mode 600 (done) and rotate if this box leaves the house. `ufw` and
+  `unattended-upgrades` are not installed yet.
 
 ## Needs Vic (next session, ~15 minutes)
 
@@ -105,7 +110,9 @@ tools/hw_check.py         hardware self-test, runs on the Pi
    `hw_check.py play --volume 0.2` and say whether the 440 Hz tone is heard
    (and whether the hiss changes with the pot).
 5. Record 5 s while speaking: `hw_check.py record --seconds 5`. If it stays at
-   −60 dB, try another mic, check that the plug is in the **mic** jack (not
-   line/headphone), and check whether the adapter expects a TRS or TRRS mic.
+   −60 dB, try another mic/headset, check that the plug is in the **mic** jack,
+   try TRS vs TRRS, and (best isolation) connect a 3.5 mm cable from the
+   adapter’s output to its mic input and play a quiet tone — see
+   `docs/hardware.md`.
 
 Everything else can be prepared remotely while waiting for that.
