@@ -1,6 +1,7 @@
 """Application service: game lifecycle and the text-only agent loop."""
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any
 
@@ -14,6 +15,9 @@ from app.models import (
     CreateGameRequest,
     GameResponse,
 )
+from app.providers.llm import LLMClient
+
+logger = logging.getLogger(__name__)
 
 
 class GameNotFound(Exception):
@@ -26,11 +30,82 @@ HELP = (
     "Voorbeeld: {\"text\":\"aap\",\"game_id\":\"...\",\"player_id\":\"p1\"}."
 )
 
+TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "submit_word",
+            "description": "Dien het woord in dat de huidige speler noemt.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "word": {
+                        "type": "string",
+                        "description": "Alleen het woord, zonder uitleg.",
+                    }
+                },
+                "required": ["word"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "pass_turn",
+            "description": "De huidige speler past.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_status",
+            "description": "Vraag de stand en de beurt op.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "end_game",
+            "description": "Beëindig het spel.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+]
+
+DECISION_SYSTEM = """Je bent de spelleider van het laatste-letter-spel.
+Spelregels: het onderwerp ligt vast; elk volgend woord begint met de laatste
+letter van het vorige woord; woorden mogen niet herhaald worden; één punt per
+letter; 'pas' slaat een beurt over; 'stop' beëindigt het spel.
+
+Kies precies één tool die past bij de tekst van de speler:
+- submit_word(word) als de speler een woord noemt;
+- pass_turn() als de speler past;
+- get_status() als de speler naar de stand of de beurt vraagt;
+- end_game() als de speler wil stoppen.
+Geef geen scores of state terug; de spelengine beslist. Als de tekst geen
+duidelijke spelactie is, kies get_status()."""
+
+NARRATION_SYSTEM = """Je bent de spelleider van het laatste-letter-spel.
+Herschrijf de gegeven uitslag in 1 of 2 korte, gesproken Nederlandse zinnen.
+Speel zelf niet mee en geef geen nieuw woord; herhaal alleen de uitslag.
+Verander niets aan scores, beurt of regels; verzin geen nieuwe feiten. Noem
+hoogstens de zojuist gezette stap en wat de volgende speler moet doen."""
+
 
 class GameService:
-    def __init__(self, repo: GameRepository, settings: Settings):
+    def __init__(
+        self,
+        repo: GameRepository,
+        settings: Settings,
+        llm: LLMClient | None = None,
+    ):
         self.repo = repo
         self.settings = settings
+        self.llm = llm
+
 
     def create_game(self, request: CreateGameRequest) -> GameResponse:
         engine = get_engine(request.game_type)
@@ -98,7 +173,34 @@ class GameService:
         if not request.game_id:
             return AgentResponse(game_id=None, reply=HELP)
         engine, state = self._load(request.game_id)
+        if self._is_simple_command(request.text):
+            return self._agent_text_rules(request, engine, state)
+        if self.llm is not None and self.settings.llm_enabled:
+            try:
+                return self._agent_text_llm(request, engine, state)
+            except Exception as exc:  # noqa: BLE001 - provider fallback
+                logger.warning("LLM agent failed; using rules: %s", exc)
+        return self._agent_text_rules(request, engine, state)
+
+    def _is_simple_command(self, text: str) -> bool:
+        """Explicit commands and single words bypass the LLM."""
+        stripped = text.strip()
+        command = stripped.lower().rstrip(".!?")
+        if command in {
+            "help", "?", "hulp",
+            "status", "score", "scores", "stand",
+            "stop", "einde", "end", "klaar",
+            "pas", "pass",
+        }:
+            return True
+        return bool(stripped) and not any(c.isspace() for c in stripped)
+
+
+    def _agent_text_rules(
+        self, request: AgentRequest, engine: Any, state: dict[str, Any]
+    ) -> AgentResponse:
         view = engine.public_state(state)
+
         player_id = request.player_id or view.get("current_player")
         text = request.text.strip()
         lowered = text.lower()
@@ -157,3 +259,180 @@ class GameService:
             ),
             state=view,
         )
+
+    def _state_summary(self, state: dict[str, Any]) -> str:
+        current = None
+        if state.get("status") == "active":
+            current_id = state["order"][state["current_index"]]
+            current = next(
+                p for p in state["players"] if p["id"] == current_id
+            )
+        scores = ", ".join(
+            f"{p['name']} {p['score']}" for p in state["players"]
+        )
+        used = ", ".join(state.get("used_words", [])[-15:]) or "-"
+        required = state.get("required_letter") or "vrij woord"
+        turn = f"{state.get('turn_number', 0)}/{state.get('max_turns')}"
+        who = f"{current['name']} ({current['id']})" if current else "geen"
+        return (
+            f"Onderwerp: {state.get('subject')}\n"
+            f"Speler aan de beurt: {who}\n"
+            f"Vereiste letter: {required}\n"
+            f"Scores: {scores}\n"
+            f"Gebruikte woorden (laatste 15): {used}\n"
+            f"Beurt: {turn}; status: {state.get('status')}; "
+            f"vrije keuze: {state.get('free_choice')}"
+        )
+
+    def _decision_prompt(self, state: dict[str, Any], player_id: str) -> str:
+        return (
+            "Spelstate:\n"
+            + self._state_summary(state)
+            + f"\n\nDe tekst is afkomstig van speler {player_id}. "
+            "Kies één tool. Als er een woord genoemd wordt, geef alleen dat "
+            "woord door aan submit_word."
+        )
+
+    def _narration_prompt(self, result: Any) -> str:
+        return (
+            "Deterministische uitslag:\n"
+            f"geaccepteerd={result.accepted}; reden={result.reason}; "
+            f"punten={result.score_delta}\n"
+            f"basisnarratie: {result.narration}\n\n"
+            "Spelstate na de stap:\n"
+            + self._state_summary_from_view(result.state)
+        )
+
+    def _state_summary_from_view(self, view: dict[str, Any]) -> str:
+        scores = ", ".join(
+            f"{p['name']} {p['score']}" for p in view.get("players", [])
+        )
+        used = ", ".join(view.get("used_words", [])[-15:]) or "-"
+        return (
+            f"Onderwerp: {view.get('subject')}; "
+            f"speler aan de beurt: {view.get('current_player')}; "
+            f"vereiste letter: {view.get('required_letter') or 'vrij'}; "
+            f"scores: {scores}; gebruikt: {used}; "
+            f"status: {view.get('status')}"
+        )
+
+    def _player_name(self, view: dict[str, Any], player_id: str | None) -> str:
+        for player in view.get("players", []):
+            if player.get("id") == player_id:
+                return str(player.get("name", ""))
+        return ""
+
+    def _narration_is_safe(self, text: str, result: Any) -> bool:
+        """Reject LLM prose that misses the deterministic facts."""
+        lower = text.lower()
+        view = result.state
+        if view.get("status") == "finished":
+            if not any(word in lower for word in ("afgelopen", "einde", "klaar")):
+                return False
+            names = [
+                self._player_name(view, pid).lower()
+                for pid in view.get("winners", [])
+                if self._player_name(view, pid)
+            ]
+            if names and not any(name in lower for name in names):
+                return False
+            return True
+        if result.reason == "pas":
+            if "pas" not in lower:
+                return False
+            next_name = self._player_name(
+                view, view.get("current_player")
+            ).lower()
+            if next_name and next_name not in lower:
+                return False
+            return True
+        if result.accepted and result.reason is None:
+            word = str(view.get("last_word", "")).lower()
+            if word and word not in lower:
+                return False
+            next_name = self._player_name(
+                view, view.get("current_player")
+            ).lower()
+            if next_name and next_name not in lower:
+                return False
+            required = view.get("required_letter")
+            if required and required not in lower:
+                return False
+            return True
+        required = view.get("required_letter")
+        if required and required not in lower:
+            return False
+        return True
+
+
+    def _agent_text_llm(
+        self, request: AgentRequest, engine: Any, state: dict[str, Any]
+    ) -> AgentResponse:
+        if self.llm is None:
+            return self._agent_text_rules(request, engine, state)
+        view = engine.public_state(state)
+        if state.get("status") != "active":
+            return AgentResponse(
+                game_id=request.game_id,
+                reply=engine.status_narration(state),
+                state=view,
+            )
+        player_id = request.player_id or view.get("current_player")
+        if not player_id:
+            return AgentResponse(
+                game_id=request.game_id, reply=HELP, state=view
+            )
+
+        decision = self.llm.decide(
+            self._decision_prompt(state, player_id), request.text, TOOLS
+        )
+        if decision is None:
+            return self._agent_text_rules(request, engine, state)
+
+        if decision.name == "get_status":
+            return AgentResponse(
+                game_id=request.game_id,
+                reply=engine.status_narration(state),
+                state=view,
+            )
+        if decision.name == "submit_word":
+            word = str(decision.arguments.get("word", "")).strip()
+            if not word:
+                return AgentResponse(
+                    game_id=request.game_id,
+                    reply=(
+                        "Ik hoorde geen woord. "
+                        + engine.status_narration(state)
+                    ),
+                    state=view,
+                )
+            action = {"type": "submit_word", "word": word}
+        elif decision.name == "pass_turn":
+            action = {"type": "pass"}
+        elif decision.name == "end_game":
+            action = {"type": "end_game"}
+        else:
+            return self._agent_text_rules(request, engine, state)
+
+        result = self.apply_action(request.game_id, player_id, action)
+        reply = result.narration
+        if self.settings.llm_narrate:
+            try:
+                candidate = self.llm.narrate(
+                    NARRATION_SYSTEM, self._narration_prompt(result)
+                )[:500]
+                if self._narration_is_safe(candidate, result):
+                    reply = candidate
+                else:
+                    logger.warning(
+                        "LLM narration rejected by safety check: %s",
+                        candidate,
+                    )
+            except Exception as exc:  # noqa: BLE001 - narration fallback
+                logger.warning("LLM narration failed: %s", exc)
+        return AgentResponse(
+            game_id=request.game_id,
+            reply=reply,
+            state=result.state,
+        )
+

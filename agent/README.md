@@ -1,13 +1,14 @@
-# Kartonnen Madam agent — M0/M1
+# Kartonnen Madam agent — M0–M2
 
-Text-only agent service with a deterministic **last-letter word game**.  The
-Raspberry Pi/audio client comes later; M1 is deliberately testable with `curl`.
+Agent service with a deterministic **last-letter word game** and a Groq
+natural-language front end.  The Raspberry Pi/audio client comes later; the
+text loop is testable with `curl` today.
 
 ## What is here
 
 * FastAPI service on port **8787**
 * SQLite game/turn/score storage (`data/madam.db`)
-* Deterministic word-game engine, Dutch narration, no LLM required yet
+* Deterministic word-game engine, Dutch narration, Groq LLM interpretation (M2)
 * Bearer-token auth (`MADAM_DEVICE_TOKEN`; disabled if empty)
 * Dockerfile + Compose for `vicstp` / later VPS
 
@@ -69,6 +70,25 @@ Text commands: a single word submits; `pas`, `status`, `stop`/`einde`, `help`.
 The rules are versioned in `rules/word_game.json`; the word lists are in
 `app/data/word_banks.json`.  Add a subject by adding a key with normalized
 lowercase words.
+
+## M2: Groq LLM
+
+The natural-language `/v1/agent` endpoint uses Groq when `GROQ_API_KEY` is set:
+
+* default `openai/gpt-oss-20b`; set `MADAM_LLM_QUALITY=1` for
+  `openai/gpt-oss-120b`;
+* tool calls: `submit_word`, `pass_turn`, `get_status`, `end_game`;
+* explicit commands (`pas`, `status`, `stop`, `help`) and single words bypass
+  the LLM for latency/correctness; genuinely free-form text goes to Groq;
+* `reasoning_effort=low` and a larger narration budget (reasoning models return
+  empty content if the token budget is too small);
+* the deterministic engine still validates legality and owns scores;
+* LLM narration is used only when a safety check confirms the word, next player
+  and required letter (or the pass/end facts); otherwise the engine narration
+  is used.  `MADAM_LLM_NARRATE=0` disables the second call entirely.
+
+If the provider fails, `/v1/agent` falls back to the deterministic text parser.
+`/v1/games/{id}/actions` never calls the LLM.
 
 ## Next milestones
 

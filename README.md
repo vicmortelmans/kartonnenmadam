@@ -22,7 +22,7 @@ Last session: **2026-11-30 / 2026-12-02**. Hardware revival notes are from
 | Old software | `aiychatgpt` user service was running; **stopped + disabled**, files kept |
 | Updates | 532 packages upgraded, 94 new, 4 removed; `dpkg` clean, rebooted onto 6.12 |
 | Audio routing | PipeWire 1.2.7; default sink pinned to the Pi jack by a WirePlumber rule |
-| Agent | **M0/M1 live** on `vicstp` `http://192.168.68.131:8787`; text-only word game, SQLite, Docker |
+| Agent | **M0–M2 live** on `vicstp` `http://192.168.68.131:8787`; Groq `gpt-oss-20b` (quality 120b), deterministic word game, SQLite, Docker |
 
 ## Quick start
 
@@ -49,7 +49,7 @@ ssh vic@google.local
 /home/vic/km/hw_check.py all             # everything in sequence
 ```
 
-## Agent (M0/M1) — live on the LAN
+## Agent (M0–M2) — live on the LAN
 
 A text-only agent is running on this workstation as a Docker container:
 
@@ -62,10 +62,12 @@ cd agent && docker compose ps
 * Auth: `Authorization: Bearer <MADAM_DEVICE_TOKEN>`; the dev token is in
   `agent/.env` (mode 600). Change it before exposing anything beyond the LAN.
 * Game: last-letter word game, subject `dieren`/`fruit`/`landen`/`beroepen`.
+* LLM: Groq `openai/gpt-oss-20b` (quality switch `gpt-oss-120b`) interprets
+  free-form text via validated tools; the engine owns scores; narration has a
+  safety check and falls back to deterministic Dutch.
 * Docs: `docs/agent-architecture.md`, `docs/word-game.md`, `agent/README.md`.
-* Tests: `cd agent && python3 -m pytest` (15 passing in the dev venv).
-* Next: M2 Groq `gpt-oss-20b` narration/referee, M3 STT/TTS, M4 speaker ID,
-  M5 Pi client.
+* Tests: `cd agent && python3 -m pytest` (23 passing in the dev venv).
+* Next: M3 STT/TTS, M4 speaker ID, M5 Pi client.
 
 ## Layout
 

@@ -24,8 +24,22 @@ class Settings:
     stt_model: str
     tts_provider: str
 
+    llm_api_key: str = ""
+    llm_timeout: float = 20.0
+    llm_temperature: float = 0.3
+    llm_max_tokens: int = 200
+    llm_narrate: bool = True
+    llm_quality: bool = False
+    llm_reasoning_effort: str = "low"
+
     @classmethod
     def from_env(cls) -> "Settings":
+        def as_bool(name: str, default: bool) -> bool:
+            value = os.environ.get(name)
+            if value is None:
+                return default
+            return value.strip().lower() not in {"0", "false", "no", "off"}
+
         return cls(
             db_path=os.environ.get("MADAM_DB_PATH", "data/madam.db"),
             device_token=os.environ.get("MADAM_DEVICE_TOKEN", ""),
@@ -43,8 +57,24 @@ class Settings:
                 "STT_MODEL", "whisper-large-v3-turbo"
             ),
             tts_provider=os.environ.get("TTS_PROVIDER", "google"),
+            llm_api_key=os.environ.get("GROQ_API_KEY", ""),
+            llm_timeout=float(os.environ.get("LLM_TIMEOUT", "20")),
+            llm_temperature=float(
+                os.environ.get("LLM_TEMPERATURE", "0.3")
+            ),
+            llm_max_tokens=int(os.environ.get("LLM_MAX_TOKENS", "200")),
+            llm_narrate=as_bool("MADAM_LLM_NARRATE", True),
+            llm_quality=as_bool("MADAM_LLM_QUALITY", False),
+            llm_reasoning_effort=os.environ.get(
+                "LLM_REASONING_EFFORT", "low"
+            ),
         )
 
     @property
     def auth_enabled(self) -> bool:
         return bool(self.device_token)
+
+    @property
+    def llm_enabled(self) -> bool:
+        return bool(self.llm_api_key)
+

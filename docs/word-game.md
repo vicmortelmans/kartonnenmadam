@@ -65,6 +65,11 @@ The API returns a Dutch `narration` suitable for TTS later.
 
 ## Determinism and LLM boundary
 
-The engine owns legality, turn order, scores and winners.  M2 may add an LLM
-narrator/referee and a semantic subject check, but the LLM must only choose among
-engine-provided legal actions and must never edit scores directly.
+The engine owns legality, turn order, scores and winners.  M2 adds a Groq LLM
+that interprets free-form text through validated tools (`submit_word`,
+`pass_turn`, `get_status`, `end_game`).  The engine still applies and validates
+every action; LLM narration is accepted only if a safety check finds the
+expected word/next player/letter (or pass/end facts), otherwise deterministic
+Dutch narration is used.  A semantic subject check can be added later, but the
+LLM must never edit scores directly.
+

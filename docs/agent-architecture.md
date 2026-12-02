@@ -1,8 +1,9 @@
 # Agent architecture (M0/M1)
 
-Status 2026-12-02: **M0 + M1 implemented** in `agent/` and running on the LAN
-host `vicstp` at `http://192.168.68.131:8787`.  Text-only; audio and LLM are the
-next milestones.
+Status 2026-12-02: **M0, M1 and M2 implemented** in `agent/` and running on the
+LAN host `vicstp` at `http://192.168.68.131:8787`.  Groq interprets free-form
+text via validated tools; the deterministic engine owns legality and scores.
+Audio is the next milestone.
 
 ## Hosts
 
@@ -36,7 +37,12 @@ FastAPI agent (Docker, port 8787)
 
 * OpenAI-compatible client, `LLM_BASE_URL=https://api.groq.com/openai/v1`.
 * Default `openai/gpt-oss-20b`; quality switch `openai/gpt-oss-120b`.
+* Explicit commands and single words bypass the LLM; free-form text uses tools.
 * Fallbacks: Gemini 3.8 Flash, OpenAI `gpt-5-mini` (config change, not rewrite).
+* `reasoning_effort=low`; narration uses a larger token budget because reasoning
+  models return empty content when the budget is too small.
+* LLM narration is safety-checked against the deterministic result; on a miss or
+  provider failure the engine narration is used.
 * Keep context small: last 6–10 turns + rules summary + player profile;
   target <2K tokens/turn.  Groq free tier is ~200K tokens/day; paid is cents
   per thousand turns.
@@ -115,8 +121,9 @@ At hobby scale the cloud bill is cents; hosting dominates.
 ## Milestones
 
 * **M0/M1** — scaffold, SQLite, deterministic word game, text API: **done**.
-* **M2** — Groq 20B/120B LLM narration/referee with tools, prompt versioning,
-  fallback providers, latency/cost measurement.
+* **M2** — Groq 20B/120B LLM interpretation with validated tools and safe
+  narration: **done** (2026-12-02).  `/v1/agent` falls back to the deterministic
+  parser and engine narration on provider/narration failure.
 * **M3** — Groq Whisper STT, Google Chirp3 TTS, `/v1/turn`, TTS cache.
 * **M4** — speaker enrollment/identification (sherpa-onnx/WeSpeaker), consent
   and deletion.

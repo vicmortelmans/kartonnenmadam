@@ -56,4 +56,7 @@ class HealthResponse(BaseModel):
     database: str
     llm_model: str
     llm_model_quality: str
+    llm_enabled: bool
+    llm_narrate: bool
+    llm_quality: bool
     auth_enabled: bool

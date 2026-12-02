@@ -18,12 +18,16 @@ from app.models import (
     GameResponse,
     HealthResponse,
 )
+from app.providers.llm import GroqLLM, LLMClient, LLMError
 from app.service import GameNotFound, GameService
 
 VERSION = "0.1.0"
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    llm: LLMClient | None = None,
+) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(
         level=getattr(logging, settings.log_level.upper(), logging.INFO),
@@ -31,12 +35,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     db = Database(settings.db_path)
     db.init()
-    service = GameService(GameRepository(db), settings)
+    if llm is None and settings.llm_enabled:
+        try:
+            llm = GroqLLM(settings)
+        except LLMError as exc:
+            logging.getLogger(__name__).warning(
+                "LLM disabled: %s", exc
+            )
+    service = GameService(GameRepository(db), settings, llm=llm)
 
     app = FastAPI(title="Kartonnen Madam agent", version=VERSION)
     app.state.settings = settings
     app.state.service = service
     app.state.db = db
+    app.state.llm = llm
 
     def require_auth(authorization: str | None = Header(default=None)) -> None:
         if not settings.auth_enabled:
@@ -55,6 +67,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             database=settings.db_path,
             llm_model=settings.llm_model,
             llm_model_quality=settings.llm_model_quality,
+            llm_enabled=settings.llm_enabled,
+            llm_narrate=settings.llm_narrate,
+            llm_quality=settings.llm_quality,
             auth_enabled=settings.auth_enabled,
         )
 
