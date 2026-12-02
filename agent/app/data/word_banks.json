@@ -1,0 +1,33 @@
+{
+  "dieren": [
+    "aap", "beer", "bij", "buffel", "cavia", "cheetah", "das", "dolfijn",
+    "dromedaris", "eend", "eekhoorn", "egel", "eidereend", "ezel", "fazant",
+    "flamingo", "fret", "gans", "geit", "giraf", "gorilla", "haas", "hagedis",
+    "hert", "hond", "ijsbeer", "impala", "insect", "jachtluipaard", "jaguar",
+    "jak", "kameel", "kangoeroe", "kikker", "kip", "koe", "krekel", "krokodil",
+    "kwartel", "lam", "leeuw", "luipaard", "lynx", "marmot", "meeuw", "mier",
+    "mol", "muis", "neushoorn", "nerts", "nijlpaard", "olifant", "ooievaar",
+    "otter", "panda", "papegaai", "patrijs", "poes", "quetzal", "quokka",
+    "raaf", "rat", "ree", "rups", "salamander", "schaap", "slang", "slak",
+    "spin", "snoek", "tapir", "termiet", "tijger", "tonijn", "tor", "uil",
+    "uilskuiken", "varken", "veulen", "vis", "walvis", "wesp", "wezel",
+    "worm", "xerus", "yak", "zalm", "zebra", "zeepaard", "zwaan"
+  ],
+  "fruit": [
+    "aardbei", "ananas", "appel", "banaan", "bosbes", "citroen", "druif",
+    "framboos", "granaatappel", "kers", "kiwi", "kokosnoot", "limoen",
+    "mango", "meloen", "papaja", "peer", "perzik", "pruim", "vijg"
+  ],
+  "landen": [
+    "argentinie", "australie", "belgie", "brazilie", "canada", "china",
+    "duitsland", "egypte", "frankrijk", "griekenland", "india", "italie",
+    "japan", "marokko", "mexico", "nederland", "oostenrijk", "portugal",
+    "spanje", "turkije", "zwitserland"
+  ],
+  "beroepen": [
+    "accountant", "advocaat", "apotheker", "architect", "arts", "bakker",
+    "boer", "brandweerman", "electricien", "journalist", "kapper", "kok",
+    "leraar", "loodgieter", "piloot", "politieagent", "programmeur",
+    "rechter", "timmerman", "verpleegkundige"
+  ]
+}

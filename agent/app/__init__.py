@@ -1,0 +1,1 @@
+"""Kartonnen Madam agent service."""

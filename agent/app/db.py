@@ -1,0 +1,233 @@
+"""SQLite persistence for the agent.
+
+Game state is stored as JSON so new game types can be added without schema
+changes; turns are kept for audit and scores are mirrored into a table for
+future queries.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from datetime import datetime, timezone
+from typing import Any
+
+
+SCHEMA = """
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS players (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS voice_profiles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    player_id TEXT NOT NULL,
+    embedding BLOB NOT NULL,
+    model TEXT NOT NULL,
+    threshold REAL NOT NULL DEFAULT 0.70,
+    consent INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (player_id) REFERENCES players(id)
+);
+
+CREATE TABLE IF NOT EXISTS games (
+    id TEXT PRIMARY KEY,
+    game_type TEXT NOT NULL,
+    rules_version TEXT NOT NULL,
+    status TEXT NOT NULL,
+    state_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS turns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id TEXT NOT NULL,
+    turn_number INTEGER NOT NULL,
+    player_id TEXT NOT NULL,
+    action_json TEXT NOT NULL,
+    accepted INTEGER NOT NULL,
+    reason TEXT,
+    score_delta INTEGER NOT NULL DEFAULT 0,
+    narration TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (game_id) REFERENCES games(id)
+);
+
+CREATE TABLE IF NOT EXISTS scores (
+    game_id TEXT NOT NULL,
+    player_id TEXT NOT NULL,
+    score INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (game_id, player_id),
+    FOREIGN KEY (game_id) REFERENCES games(id)
+);
+
+CREATE TABLE IF NOT EXISTS facts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    player_id TEXT,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    source TEXT,
+    confidence REAL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS summaries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id TEXT,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS rules_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_type TEXT NOT NULL,
+    version TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (game_type, version)
+);
+
+CREATE TABLE IF NOT EXISTS tts_cache (
+    hash TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    voice TEXT NOT NULL,
+    audio_path TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Database:
+    def __init__(self, path: str):
+        self.path = path
+
+    def connect(self) -> sqlite3.Connection:
+        parent = os.path.dirname(os.path.abspath(self.path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        conn = sqlite3.connect(self.path, timeout=10)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        return conn
+
+    def init(self) -> None:
+        with self.connect() as conn:
+            conn.executescript(SCHEMA)
+
+
+class GameRepository:
+    def __init__(self, db: Database):
+        self.db = db
+
+    def ensure_player(self, player_id: str, name: str) -> None:
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO players (id, name, created_at) "
+                "VALUES (?, ?, ?)",
+                (player_id, name, utcnow()),
+            )
+
+    def create_game(
+        self,
+        game_id: str,
+        game_type: str,
+        rules_version: str,
+        state: dict[str, Any],
+    ) -> None:
+        now = utcnow()
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT INTO games "
+                "(id, game_type, rules_version, status, state_json, "
+                " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    game_id,
+                    game_type,
+                    rules_version,
+                    state.get("status", "active"),
+                    json.dumps(state, ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+
+    def get_game(self, game_id: str) -> dict[str, Any] | None:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM games WHERE id = ?", (game_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row["id"],
+            "game_type": row["game_type"],
+            "rules_version": row["rules_version"],
+            "status": row["status"],
+            "state": json.loads(row["state_json"]),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def save_game(self, game_id: str, state: dict[str, Any]) -> None:
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE games SET status = ?, state_json = ?, updated_at = ? "
+                "WHERE id = ?",
+                (
+                    state.get("status", "active"),
+                    json.dumps(state, ensure_ascii=False),
+                    utcnow(),
+                    game_id,
+                ),
+            )
+
+    def record_turn(
+        self,
+        game_id: str,
+        turn_number: int,
+        player_id: str,
+        action: dict[str, Any],
+        accepted: bool,
+        reason: str | None,
+        score_delta: int,
+        narration: str,
+    ) -> None:
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT INTO turns "
+                "(game_id, turn_number, player_id, action_json, accepted, "
+                " reason, score_delta, narration, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    game_id,
+                    turn_number,
+                    player_id,
+                    json.dumps(action, ensure_ascii=False),
+                    int(accepted),
+                    reason,
+                    score_delta,
+                    narration,
+                    utcnow(),
+                ),
+            )
+
+    def upsert_scores(self, game_id: str, players: list[dict[str, Any]]) -> None:
+        with self.db.connect() as conn:
+            for player in players:
+                conn.execute(
+                    "INSERT INTO scores (game_id, player_id, score) "
+                    "VALUES (?, ?, ?) "
+                    "ON CONFLICT(game_id, player_id) "
+                    "DO UPDATE SET score = excluded.score",
+                    (game_id, player["id"], int(player.get("score", 0))),
+                )
+

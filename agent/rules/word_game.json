@@ -1,0 +1,19 @@
+{
+  "game_type": "word_game",
+  "version": "1",
+  "default_subject": "dieren",
+  "languages": ["nl"],
+  "scoring": {"per_letter": 1},
+  "min_word_length": 2,
+  "max_word_length": 40,
+  "rules": [
+    "Spelers spreken eerst een onderwerp af, bijvoorbeeld dieren.",
+    "De eerste speler noemt een woord uit dat onderwerp.",
+    "Elk volgend woord begint met de laatste letter van het vorige woord.",
+    "Een woord mag maar één keer gebruikt worden.",
+    "Een geldig woord levert één punt per letter op.",
+    "Wie geen woord meer weet, zegt 'pas'.",
+    "Het spel stopt na het afgesproken aantal beurten of als iemand 'stop' zegt.",
+    "De speler met de hoogste score wint."
+  ]
+}

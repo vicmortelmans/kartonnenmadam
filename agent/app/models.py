@@ -1,0 +1,59 @@
+"""Pydantic request/response models for the HTTP API."""
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class CreateGameRequest(StrictModel):
+    game_type: str = "word_game"
+    subject: str = Field(default="dieren", min_length=1, max_length=60)
+    players: list[str] = Field(min_length=1, max_length=12)
+    language: str = Field(default="nl", min_length=2, max_length=10)
+    max_turns: int | None = Field(default=100, ge=1, le=1000)
+
+
+class ActionRequest(StrictModel):
+    player_id: str = Field(min_length=1, max_length=60)
+    action: dict[str, Any]
+
+
+class AgentRequest(StrictModel):
+    text: str = Field(min_length=1, max_length=500)
+    game_id: str | None = None
+    player_id: str | None = None
+
+
+class GameResponse(BaseModel):
+    game_id: str
+    narration: str
+    state: dict[str, Any]
+
+
+class ActionResultResponse(BaseModel):
+    game_id: str
+    accepted: bool
+    reason: str | None
+    score_delta: int
+    narration: str
+    state: dict[str, Any]
+
+
+class AgentResponse(BaseModel):
+    game_id: str | None
+    reply: str
+    state: dict[str, Any] | None = None
+
+
+class HealthResponse(BaseModel):
+    status: str
+    version: str
+    database: str
+    llm_model: str
+    llm_model_quality: str
+    auth_enabled: bool

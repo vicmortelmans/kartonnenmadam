@@ -4,16 +4,16 @@
 # with mode 600, or in the systemd unit's EnvironmentFile.
 
 [hardware]
-# wiring confirmed by hw_check.py
-led_gpio = 17
+# planned ReSpeaker 2-Mics Pi HAT V2.0: button 27, console LED on a free GPIO
+led_gpio = 5
 button_gpio = 27
 button_active_low = true
 
 # address devices by name, never by card number
-speaker = "alsa_output.platform-bcm2835_audio.stereo-fallback"
-microphone = "alsa_input.usb-C-Media_Electronics_Inc._USB_Audio_Device-00.mono-fallback"
-record_rate = 48000      # the USB adapter's native rate
-record_channels = 1
+speaker = "plughw:CARD=seeed2micvoicec"
+microphone = "plughw:CARD=seeed2micvoicec"
+record_rate = 48000
+record_channels = 2
 stt_rate = 16000         # what most STT APIs want
 
 [assistant]
@@ -26,9 +26,14 @@ provider = "groq"        # groq | google | openai
 # model = "whisper-large-v3-turbo"
 
 [llm]
-provider = "gemini"      # gemini | openai | groq
-# model = "<current cheap small model>"
+provider = "groq"        # groq | gemini | openai
+model = "openai/gpt-oss-20b"
+quality_model = "openai/gpt-oss-120b"
 max_history_messages = 12
+
+[agent]
+base_url = "http://192.168.68.131:8787"
+# device_token comes from the env/systemd unit, not this file
 
 [tts]
 provider = "google"      # google | piper | openai

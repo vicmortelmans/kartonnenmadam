@@ -4,8 +4,9 @@ Working notes for reviving the old Google AIY Voice Kit (“Kartonnen Madam”,
 host `google`, `192.168.68.158`) and turning it into a voice terminal for a
 remote LLM/agent.
 
-Last session: **2026-11-30**, remote only (Vic asleep). Nothing is final; the
-items marked “needs Vic” require ears, eyes or hands at the device.
+Last session: **2026-11-30 / 2026-12-02**. Hardware revival notes are from
+2026-11-30; the agent scaffold (M0/M1) was added on 2026-12-02. Items marked
+“needs Vic” require ears, eyes or hands at the device.
 
 ## TL;DR
 
@@ -21,6 +22,7 @@ items marked “needs Vic” require ears, eyes or hands at the device.
 | Old software | `aiychatgpt` user service was running; **stopped + disabled**, files kept |
 | Updates | 532 packages upgraded, 94 new, 4 removed; `dpkg` clean, rebooted onto 6.12 |
 | Audio routing | PipeWire 1.2.7; default sink pinned to the Pi jack by a WirePlumber rule |
+| Agent | **M0/M1 live** on `vicstp` `http://192.168.68.131:8787`; text-only word game, SQLite, Docker |
 
 ## Quick start
 
@@ -47,6 +49,24 @@ ssh vic@google.local
 /home/vic/km/hw_check.py all             # everything in sequence
 ```
 
+## Agent (M0/M1) — live on the LAN
+
+A text-only agent is running on this workstation as a Docker container:
+
+```bash
+curl http://192.168.68.131:8787/v1/health
+cd agent && docker compose ps
+```
+
+* Host: `vicstp` `192.168.68.131:8787`; SQLite in `agent/data/madam.db`.
+* Auth: `Authorization: Bearer <MADAM_DEVICE_TOKEN>`; the dev token is in
+  `agent/.env` (mode 600). Change it before exposing anything beyond the LAN.
+* Game: last-letter word game, subject `dieren`/`fruit`/`landen`/`beroepen`.
+* Docs: `docs/agent-architecture.md`, `docs/word-game.md`, `agent/README.md`.
+* Tests: `cd agent && python3 -m pytest` (14 passing in the dev venv).
+* Next: M2 Groq `gpt-oss-20b` narration/referee, M3 STT/TTS, M4 speaker ID,
+  M5 Pi client.
+
 ## Layout
 
 ```
@@ -56,8 +76,11 @@ docs/revival-log.md       chronological log of what was done this night
 docs/roadmap.md           OS/software plan and housekeeping decisions
 docs/upgrade-recovery.md  what was upgraded and how to recover if it bricks
 docs/voice-assistant-plan.md   STT/LLM/TTS architecture, services, costs, phases
+docs/agent-architecture.md     agent deployment, Groq policy, milestones
+docs/word-game.md              last-letter word game rules and API
 tools/pi.py               run a command on the Pi over SSH (paramiko)
 tools/hw_check.py         hardware self-test, runs on the Pi
+agent/                    FastAPI agent + SQLite + tests + Docker (M0/M1)
 examples/voicekit.toml    proposed config for the future voicekit app
 ```
 
