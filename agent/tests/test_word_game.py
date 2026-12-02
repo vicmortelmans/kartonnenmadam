@@ -126,3 +126,16 @@ def test_unknown_subject_is_mechanical_only():
     assert result.accepted is True
     assert result.state["required_letter"] == "e"
     assert result.state["has_word_bank"] is False
+
+
+def test_free_choice_when_no_candidate_for_letter():
+    engine = WordGameEngine()
+    state = new_state(subject="beroepen")
+    result = engine.apply(
+        state, "p1", {"type": "submit_word", "word": "arts"}
+    )
+    assert result.accepted is True
+    assert result.state["required_letter"] is None
+    assert result.state["free_choice"] is True
+    assert "nieuw woord" in result.narration
+

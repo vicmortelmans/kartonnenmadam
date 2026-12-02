@@ -63,7 +63,7 @@ cd agent && docker compose ps
   `agent/.env` (mode 600). Change it before exposing anything beyond the LAN.
 * Game: last-letter word game, subject `dieren`/`fruit`/`landen`/`beroepen`.
 * Docs: `docs/agent-architecture.md`, `docs/word-game.md`, `agent/README.md`.
-* Tests: `cd agent && python3 -m pytest` (14 passing in the dev venv).
+* Tests: `cd agent && python3 -m pytest` (15 passing in the dev venv).
 * Next: M2 Groq `gpt-oss-20b` narration/referee, M3 STT/TTS, M4 speaker ID,
   M5 Pi client.
 
