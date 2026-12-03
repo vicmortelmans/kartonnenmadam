@@ -46,6 +46,12 @@ class Settings:
     tts_timeout: float = 20.0
     google_application_credentials: str = ""
 
+    speaker_model_path: str = (
+        "models/wespeaker_en_voxceleb_resnet34.onnx"
+    )
+    speaker_model_name: str = "wespeaker_en_voxceleb_resnet34"
+    speaker_threshold: float = 0.80
+
     @classmethod
     def from_env(cls) -> "Settings":
         def as_bool(name: str, default: bool) -> bool:
@@ -104,6 +110,16 @@ class Settings:
             google_application_credentials=os.environ.get(
                 "GOOGLE_APPLICATION_CREDENTIALS", ""
             ),
+            speaker_model_path=os.environ.get(
+                "SPEAKER_MODEL_PATH",
+                "models/wespeaker_en_voxceleb_resnet34.onnx",
+            ),
+            speaker_model_name=os.environ.get(
+                "SPEAKER_MODEL_NAME", "wespeaker_en_voxceleb_resnet34"
+            ),
+            speaker_threshold=float(
+                os.environ.get("SPEAKER_THRESHOLD", "0.80")
+            ),
         )
 
     @property
@@ -130,4 +146,8 @@ class Settings:
         if self.tts_cache_dir:
             return self.tts_cache_dir
         return str(Path(self.db_path).resolve().parent / "tts")
+
+    @property
+    def speaker_enabled(self) -> bool:
+        return bool(self.speaker_model_path)
 

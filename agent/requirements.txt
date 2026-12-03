@@ -4,3 +4,5 @@ pydantic>=2.7
 python-multipart>=0.0.9
 httpx>=0.27
 google-cloud-texttospeech>=2.20
+sherpa-onnx>=1.10
+numpy>=1.26

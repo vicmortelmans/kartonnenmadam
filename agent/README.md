@@ -1,9 +1,8 @@
-# Kartonnen Madam agent — M0–M3
+# Kartonnen Madam agent — M0–M4
 
 Agent service with a deterministic **last-letter word game**, a Groq
-natural-language front end, and a voice turn endpoint (Groq Whisper STT +
-Google Chirp3-HD TTS).  The Raspberry Pi/audio client comes next; the text and
-audio loops are testable with `curl` today.
+natural-language front end, a voice turn endpoint (Groq Whisper STT +
+Google Chirp3-HD TTS), and local speaker enrollment/identification.
 
 ## What is here
 
@@ -12,6 +11,7 @@ audio loops are testable with `curl` today.
 * Deterministic word-game engine, Dutch narration, Groq LLM interpretation (M2)
 * `POST /v1/turn`: WAV in → transcript → game reply → WAV out (M3)
 * Groq `whisper-large-v3-turbo` STT and Google Chirp3-HD `nl-BE` TTS
+* Local WeSpeaker speaker profiles with consent + deletion (M4)
 * Bearer-token auth (`MADAM_DEVICE_TOKEN`; disabled if empty)
 * Dockerfile + Compose for `vicstp` / later VPS
 
@@ -127,9 +127,49 @@ Environment (see `.env.example`): `GROQ_API_KEY`, `STT_MODEL`,
 `TTS_SAMPLE_RATE`, `MADAM_TTS_CACHE_DIR`.  The Google service-account JSON is
 mounted at `/secrets/cloud_speech.json` and is never committed.
 
+## M4: speaker enrollment/identification
+
+Download the optional WeSpeaker model (≈26 MB) into `models/`; Compose mounts
+it read-only at `/models`:
+
+```bash
+mkdir -p models
+curl -L --fail -o models/wespeaker_en_voxceleb_resnet34.onnx \
+  https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34.onnx
+```
+
+Endpoints (all require auth):
+
+```bash
+# explicit consent is mandatory; stores only a 256-D embedding
+curl -sS -H "Authorization: Bearer $TOKEN" \
+  -F file=@vic.wav -F player_id=p1 -F name=Vic -F consent=true \
+  http://127.0.0.1:8787/v1/speakers/enroll
+
+curl -sS -H "Authorization: Bearer $TOKEN" \
+  -F file=@who.wav http://127.0.0.1:8787/v1/speakers/identify
+
+curl -sS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/v1/speakers
+
+curl -sS -X DELETE -H "Authorization: Bearer $TOKEN" \
+  http://127.0.0.1:8787/v1/speakers/p1
+```
+
+* Model: **WeSpeaker VoxCeleb ResNet34**, 256-D, CPU via sherpa-onnx.
+* Threshold: **0.80** default (different synthetic Chirp voices scored 0.699;
+  same voice 1.00).  Calibrate on real voices before trusting automatic
+  player switching.
+* Consent: enrollment without `consent=true` is rejected (403); identification
+  only considers consented profiles.
+* Privacy: raw WAVs are processed in memory and never stored; only the embedding
+  BLOB, model, threshold and timestamp are persisted.
+* Deletion: `DELETE /v1/speakers/{player_id}` removes all profiles for that
+  player.  The game player record remains.
+* Without the model the speaker endpoints return 503; text/voice turns continue
+  to work.
+
 ## Next milestones
 
-* M4: local speaker embeddings/enrollment (sherpa-onnx/WeSpeaker).
-* M5: Pi client for the ReSpeaker V2.
+* M5: Pi client for the ReSpeaker V2 (button/LED, PTT).
 * M6: LAN production (firewall, lease, backups).
 * M7: VPS migration.

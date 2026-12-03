@@ -62,6 +62,7 @@ def make_settings(tmp_path):
         llm_model_quality="openai/gpt-oss-120b",
         stt_model="whisper-large-v3-turbo",
         tts_provider="google",
+        speaker_model_path=str(tmp_path / "no-speaker-model.onnx"),
     )
 
 

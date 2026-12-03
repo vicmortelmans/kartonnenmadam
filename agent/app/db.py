@@ -257,3 +257,69 @@ class TTSCacheRepository:
                 "VALUES (?, ?, ?, ?, ?)",
                 (key, text, voice, audio_path, utcnow()),
             )
+
+
+class VoiceProfileRepository:
+    """Voice embeddings and consent metadata; raw audio is never stored."""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def ensure_player(self, player_id: str, name: str) -> None:
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO players (id, name, created_at) "
+                "VALUES (?, ?, ?)",
+                (player_id, name, utcnow()),
+            )
+
+    def replace_profile(
+        self,
+        player_id: str,
+        embedding: bytes,
+        model: str,
+        threshold: float,
+        consent: int,
+    ) -> int:
+        now = utcnow()
+        with self.db.connect() as conn:
+            conn.execute(
+                "DELETE FROM voice_profiles WHERE player_id = ?",
+                (player_id,),
+            )
+            cursor = conn.execute(
+                "INSERT INTO voice_profiles "
+                "(player_id, embedding, model, threshold, consent, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (player_id, embedding, model, threshold, int(consent), now),
+            )
+            return int(cursor.lastrowid)
+
+    def list_profiles(
+        self, consented_only: bool = False, with_embeddings: bool = False
+    ) -> list[dict[str, Any]]:
+        columns = (
+            "vp.id, vp.player_id, p.name, vp.model, vp.threshold, "
+            "vp.consent, vp.created_at"
+        )
+        if with_embeddings:
+            columns += ", vp.embedding"
+        query = (
+            f"SELECT {columns} FROM voice_profiles vp "
+            "JOIN players p ON p.id = vp.player_id "
+        )
+        params: tuple[Any, ...] = ()
+        if consented_only:
+            query += "WHERE vp.consent = 1 "
+        query += "ORDER BY vp.created_at ASC, vp.id ASC"
+        with self.db.connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [dict(row) for row in rows]
+
+    def delete_for_player(self, player_id: str) -> int:
+        with self.db.connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM voice_profiles WHERE player_id = ?",
+                (player_id,),
+            )
+            return int(cursor.rowcount)

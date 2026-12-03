@@ -50,6 +50,45 @@ class AgentResponse(BaseModel):
     state: dict[str, Any] | None = None
 
 
+class SpeakerEnrollResponse(BaseModel):
+    profile_id: int
+    player_id: str
+    name: str
+    model: str
+    threshold: float
+    dimension: int
+    consent: bool
+
+
+class SpeakerIdentifyResponse(BaseModel):
+    matched: bool
+    player_id: str | None = None
+    name: str | None = None
+    score: float | None = None
+    threshold: float
+    model: str
+
+
+class SpeakerProfile(BaseModel):
+    profile_id: int
+    player_id: str
+    name: str
+    model: str
+    threshold: float
+    consent: bool
+    created_at: str
+
+
+class SpeakerListResponse(BaseModel):
+    profiles: list[SpeakerProfile]
+    count: int
+
+
+class SpeakerDeleteResponse(BaseModel):
+    player_id: str
+    deleted: int
+
+
 class HealthResponse(BaseModel):
     status: str
     version: str
@@ -64,4 +103,7 @@ class HealthResponse(BaseModel):
     tts_provider: str
     tts_voice: str
     tts_enabled: bool
+    speaker_model: str
+    speaker_threshold: float
+    speaker_enabled: bool
     auth_enabled: bool

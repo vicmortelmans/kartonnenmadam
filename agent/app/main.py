@@ -17,7 +17,12 @@ from fastapi import (
 from fastapi.responses import JSONResponse, Response
 
 from app.config import Settings
-from app.db import Database, GameRepository, TTSCacheRepository
+from app.db import (
+    Database,
+    GameRepository,
+    TTSCacheRepository,
+    VoiceProfileRepository,
+)
 from app.models import (
     ActionResultResponse,
     ActionRequest,
@@ -26,8 +31,17 @@ from app.models import (
     CreateGameRequest,
     GameResponse,
     HealthResponse,
+    SpeakerDeleteResponse,
+    SpeakerEnrollResponse,
+    SpeakerIdentifyResponse,
+    SpeakerListResponse,
+    SpeakerProfile,
 )
 from app.providers.llm import GroqLLM, LLMClient, LLMError
+from app.providers.speaker import (
+    SherpaSpeakerEmbedder,
+    SpeakerError,
+)
 from app.providers.stt import GroqSTT, STTClient, STTError
 from app.providers.tts import GoogleTTS, TTSClient, TTSError
 from app.service import (
@@ -36,9 +50,23 @@ from app.service import (
     GameService,
     TurnUnavailable,
 )
+from app.speakers import (
+    ConsentRequired,
+    SpeakerService,
+    SpeakerUnavailable,
+)
 from app.tts_cache import TTSCache
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
+
+
+def _read_audio(file: UploadFile, max_bytes: int) -> bytes:
+    data = file.file.read(max_bytes + 1)
+    if not data:
+        raise HTTPException(status_code=400, detail="empty audio upload")
+    if len(data) > max_bytes:
+        raise HTTPException(status_code=413, detail="audio file too large")
+    return data
 
 
 def create_app(
@@ -46,6 +74,7 @@ def create_app(
     llm: LLMClient | None = None,
     stt: STTClient | None = None,
     tts: TTSClient | None = None,
+    speaker: SpeakerService | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(
@@ -82,6 +111,17 @@ def create_app(
             settings.tts_cache_path,
             f"{settings.tts_language}:{settings.tts_voice}",
         )
+    if speaker is None and settings.speaker_enabled:
+        try:
+            speaker = SpeakerService(
+                VoiceProfileRepository(db),
+                settings,
+                SherpaSpeakerEmbedder(settings),
+            )
+        except SpeakerError as exc:
+            logging.getLogger(__name__).warning(
+                "speaker ID disabled: %s", exc
+            )
     service = GameService(
         GameRepository(db),
         settings,
@@ -99,6 +139,7 @@ def create_app(
     app.state.stt = stt
     app.state.tts = tts
     app.state.tts_cache = tts_cache
+    app.state.speaker = speaker
 
     def require_auth(authorization: str | None = Header(default=None)) -> None:
         if not settings.auth_enabled:
@@ -125,6 +166,12 @@ def create_app(
             tts_provider=settings.tts_provider,
             tts_voice=settings.tts_voice,
             tts_enabled=tts is not None,
+            speaker_model=(
+                speaker.model_name if speaker is not None
+                else settings.speaker_model_name
+            ),
+            speaker_threshold=settings.speaker_threshold,
+            speaker_enabled=speaker is not None,
             auth_enabled=settings.auth_enabled,
         )
 
@@ -136,6 +183,7 @@ def create_app(
             "health": "/v1/health",
             "docs": "/docs",
             "turn": "/v1/turn",
+            "speakers": "/v1/speakers",
         }
 
     @app.post("/v1/games", response_model=GameResponse, dependencies=auth)
@@ -201,6 +249,100 @@ def create_app(
         }
         return Response(
             content=result.audio, media_type="audio/wav", headers=headers
+        )
+
+    @app.post(
+        "/v1/speakers/enroll",
+        response_model=SpeakerEnrollResponse,
+        dependencies=auth,
+    )
+    def enroll_speaker(
+        file: UploadFile = File(...),
+        player_id: str = Form(...),
+        name: str | None = Form(default=None),
+        consent: bool = Form(default=False),
+    ) -> SpeakerEnrollResponse:
+        if speaker is None:
+            raise HTTPException(
+                status_code=503, detail="speaker model is not configured"
+            )
+        audio = _read_audio(file, settings.stt_max_upload_bytes)
+        try:
+            result = speaker.enroll(
+                audio, player_id, name=name, consent=consent
+            )
+        except ConsentRequired as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except AudioValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except SpeakerError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return SpeakerEnrollResponse(
+            profile_id=result.profile_id,
+            player_id=result.player_id,
+            name=result.name,
+            model=result.model,
+            threshold=result.threshold,
+            dimension=result.dimension,
+            consent=result.consent,
+        )
+
+    @app.post(
+        "/v1/speakers/identify",
+        response_model=SpeakerIdentifyResponse,
+        dependencies=auth,
+    )
+    def identify_speaker(
+        file: UploadFile = File(...),
+    ) -> SpeakerIdentifyResponse:
+        if speaker is None:
+            raise HTTPException(
+                status_code=503, detail="speaker model is not configured"
+            )
+        audio = _read_audio(file, settings.stt_max_upload_bytes)
+        try:
+            result = speaker.identify(audio)
+        except AudioValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except SpeakerError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return SpeakerIdentifyResponse(
+            matched=result.matched,
+            player_id=result.player_id,
+            name=result.name,
+            score=result.score,
+            threshold=result.threshold,
+            model=result.model,
+        )
+
+    @app.get(
+        "/v1/speakers",
+        response_model=SpeakerListResponse,
+        dependencies=auth,
+    )
+    def list_speakers() -> SpeakerListResponse:
+        if speaker is None:
+            raise HTTPException(
+                status_code=503, detail="speaker model is not configured"
+            )
+        profiles = [SpeakerProfile(**p) for p in speaker.list_profiles()]
+        return SpeakerListResponse(profiles=profiles, count=len(profiles))
+
+    @app.delete(
+        "/v1/speakers/{player_id}",
+        response_model=SpeakerDeleteResponse,
+        dependencies=auth,
+    )
+    def delete_speaker(player_id: str) -> SpeakerDeleteResponse:
+        if speaker is None:
+            raise HTTPException(
+                status_code=503, detail="speaker model is not configured"
+            )
+        deleted = speaker.delete(player_id)
+        return SpeakerDeleteResponse(
+            player_id=player_id, deleted=deleted
         )
 
     @app.exception_handler(GameNotFound)

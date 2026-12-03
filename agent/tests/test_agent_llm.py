@@ -38,6 +38,7 @@ def make_settings(tmp_path, narrate=True):
         llm_model_quality="openai/gpt-oss-120b",
         stt_model="whisper-large-v3-turbo",
         tts_provider="google",
+        speaker_model_path=str(tmp_path / "no-speaker-model.onnx"),
         llm_api_key="fake-key",
         llm_timeout=5,
         llm_temperature=0.2,

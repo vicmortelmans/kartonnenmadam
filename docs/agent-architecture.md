@@ -1,10 +1,11 @@
-# Agent architecture (M0–M3)
+# Agent architecture (M0–M4)
 
-Status 2026-12-03: **M0, M1, M2 and M3 implemented** in `agent/` and running
-on the LAN host `vicstp` at `http://192.168.68.131:8787`.  Groq interprets
-free-form text via validated tools; the deterministic engine owns legality and
-scores.  M3 adds Groq Whisper STT, Google Chirp3-HD Dutch TTS, a disk-backed
-TTS cache, and `POST /v1/turn` (WAV in → WAV out).
+Status 2026-12-03: **M0–M4 implemented** in `agent/` and running on the LAN
+host `vicstp` at `http://192.168.68.131:8787`.  Groq interprets free-form text
+via validated tools; the deterministic engine owns legality and scores.  M3
+adds Groq Whisper STT, Google Chirp3-HD Dutch TTS, a disk-backed TTS cache and
+`POST /v1/turn` (WAV in → WAV out).  M4 adds local WeSpeaker speaker
+enrollment/identification with explicit consent and deletion.
 
 ## Hosts
 
@@ -15,7 +16,7 @@ TTS cache, and `POST /v1/turn` (WAV in → WAV out).
 | LLM | Groq `openai/gpt-oss-20b` (default), `gpt-oss-120b` (quality) | same, provider-agnostic |
 | STT | Groq `whisper-large-v3-turbo` | same / Google fallback |
 | TTS | Google Chirp3-HD `nl-BE` (`...-Achernar`) | Piper fallback |
-| Speaker ID | local sherpa-onnx/WeSpeaker on the agent (M4) | same |
+| Speaker ID | local sherpa-onnx/WeSpeaker VoxCeleb ResNet34 | same |
 
 The Pi never holds provider keys and needs no inbound ports.  The agent holds
 the credentials, game state and memory.
@@ -29,9 +30,9 @@ Pi (button/LED, mic/speaker, later PTT)
 FastAPI agent (Docker, port 8787)
    ├─ game engine + versioned rules
    ├─ SQLite: games, turns, scores, players, voice profiles, tts cache
-   ├─ provider clients: Groq LLM/STT, Google TTS, fallbacks
+   ├─ provider clients: Groq LLM/STT, Google TTS, local speaker embeddings
    ├─ WAV validation, TTS cache (/data/tts)
-   ├─ speaker embeddings (M4)
+   ├─ speaker enrollment/identification (M4)
    └─ admin/health endpoints
 ```
 
@@ -47,6 +48,12 @@ FastAPI agent (Docker, port 8787)
   `language`; returns `audio/wav` with percent-encoded `X-Madam-Transcript`
   and `X-Madam-Reply` headers, plus `X-Madam-Game-Id` and
   `X-Madam-TTS-Cache: hit|miss`.
+* `POST /v1/speakers/enroll` → WAV + `player_id`, optional `name`, required
+  `consent=true`; stores only a 256-D embedding.
+* `POST /v1/speakers/identify` → WAV; returns the best consented match above
+  threshold (or `matched: false`).
+* `GET /v1/speakers` → profile metadata, never embeddings.
+* `DELETE /v1/speakers/{player_id}` → delete that player's voice profile(s).
 
 Auth: `Authorization: Bearer $MADAM_DEVICE_TOKEN` on everything except health.
 If the token is empty, auth is disabled (local dev only).
@@ -70,6 +77,39 @@ curl -sS -D /tmp/madam.headers \
   under `MADAM_TTS_CACHE_DIR` (`/data/tts`).
 * Errors: `400` bad/empty WAV, `401` auth, `404` unknown game, `413` too large,
   `422` no speech, `502` provider failure, `503` STT/TTS not configured.
+
+### `/v1/speakers`
+
+```bash
+# Enrollment (consent is mandatory and explicit)
+curl -sS -H "Authorization: Bearer $MADAM_DEVICE_TOKEN" \
+  -F file=@vic.wav -F player_id=p1 -F name=Vic -F consent=true \
+  http://127.0.0.1:8787/v1/speakers/enroll
+
+# Identification
+curl -sS -H "Authorization: Bearer $MADAM_DEVICE_TOKEN" \
+  -F file=@who.wav http://127.0.0.1:8787/v1/speakers/identify
+
+# Delete
+curl -sS -X DELETE -H "Authorization: Bearer $MADAM_DEVICE_TOKEN" \
+  http://127.0.0.1:8787/v1/speakers/p1
+```
+
+The model is WeSpeaker VoxCeleb ResNet34 (256-D, ~26 MB), mounted read-only at
+`/models/wespeaker_en_voxceleb_resnet34.onnx`; download it into
+`agent/models/` for local runs:
+
+```bash
+mkdir -p agent/models
+curl -L --fail -o agent/models/wespeaker_en_voxceleb_resnet34.onnx \
+  https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34.onnx
+```
+
+Threshold defaults to **0.80** (conservative; two different synthetic Chirp
+voices scored 0.699).  Calibrate on real voices before enabling automatic
+player switching.  Voice embeddings are biometric data: enrollment requires
+explicit consent, identification uses only consented profiles, and the delete
+endpoint removes them.  Raw audio is never written to disk.
 
 ## LLM policy
 
@@ -107,12 +147,15 @@ mirrors scores, so new game types do not need schema migrations.
 
 SQLite tables include `players`, `voice_profiles`, `games`, `turns`, `scores`,
 `facts`, `summaries`, `rules_versions`, `tts_cache`.  M3 uses games, turns,
-scores, players and `tts_cache`; voice profiles remain for M4.
+scores, players and `tts_cache`; M4 uses `voice_profiles` (embedding,
+model, threshold, consent).  Raw enrollment audio is never stored.
 
-Voice profiles will store **embeddings, not raw audio**, with a consent flag,
-threshold and deletion path.  Voice embeddings are biometric data: explicit
-consent, purpose limitation, encryption at rest, minimal retention; extra care
-if children play.
+Voice embeddings are biometric data: enrollment requires **explicit consent**,
+identification only compares consented profiles, and
+`DELETE /v1/speakers/{player_id}` removes a player's profile(s).  The embedding
+is a 256-D float32 BLOB from WeSpeaker VoxCeleb ResNet34; the model is mounted
+read-only and is not committed.  The default threshold is **0.80**; it needs
+calibration on real voices before automatic player switching is trusted.
 
 ## Deployment
 
@@ -154,7 +197,9 @@ At hobby scale the cloud bill is cents; hosting dominates.
   **done** (2026-12-03). Live local verification transcribed Google TTS audio
   through Groq and returned a Google WAV.
 * **M4** — speaker enrollment/identification (sherpa-onnx/WeSpeaker), consent
-  and deletion.
+  and deletion: **done** (2026-12-03). Live model: 256-D embeddings, threshold
+  0.80; same synthetic voice 1.00, different 0.699. Live HTTP enroll/identify/
+  delete confirmed.
 * **M5** — Pi client for the ReSpeaker V2 (button/LED, PTT, local command
   grammar).
 * **M6** — LAN production (firewall, static lease, backups, monitoring).
