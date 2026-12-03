@@ -168,8 +168,16 @@ curl -sS -X DELETE -H "Authorization: Bearer $TOKEN" \
 * Without the model the speaker endpoints return 503; text/voice turns continue
   to work.
 
+## M5: Pi push-to-talk client
+
+`tools/madam_client.py` is deployed on the Pi at
+`/home/vic/km/madam_client.py`.  It holds `arecord` while HAT GPIO17 is
+pressed, calls `/v1/turn`, prints the transcript/reply, and plays the returned
+WAV.  It remembers the game under `~/.local/state/madam/game.json`; use
+`--new-game`, `--file`, `--record-seconds`, `--text`, or `--identify` for
+setup/testing.  A full HAT-button loop is the remaining physical check.
+
 ## Next milestones
 
-* M5: Pi client for the ReSpeaker V2 (button/LED, PTT).
-* M6: LAN production (firewall, lease, backups).
+* M6: LAN production (change the dev token, firewall, static lease, backups).
 * M7: VPS migration.

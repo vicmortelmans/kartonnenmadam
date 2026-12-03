@@ -1,11 +1,12 @@
-# Agent architecture (M0–M4)
+# Agent architecture (M0–M5)
 
-Status 2026-12-03: **M0–M4 implemented** in `agent/` and running on the LAN
-host `vicstp` at `http://192.168.68.131:8787`.  Groq interprets free-form text
-via validated tools; the deterministic engine owns legality and scores.  M3
-adds Groq Whisper STT, Google Chirp3-HD Dutch TTS, a disk-backed TTS cache and
-`POST /v1/turn` (WAV in → WAV out).  M4 adds local WeSpeaker speaker
-enrollment/identification with explicit consent and deletion.
+Status 2026-12-03: **M0–M5 implemented** in `agent/` and on the Pi.  The agent
+runs on the LAN host `vicstp` at `http://192.168.68.131:8787`; the Pi has a
+push-to-talk client.  Groq interprets free-form text via validated tools; the
+deterministic engine owns legality and scores.  M3 adds Groq Whisper STT,
+Google Chirp3-HD Dutch TTS, a disk-backed TTS cache and `POST /v1/turn` (WAV
+in → WAV out).  M4 adds local WeSpeaker speaker enrollment/identification with
+explicit consent and deletion.  M5 adds the Pi push-to-talk client.
 
 ## Hosts
 
@@ -200,7 +201,10 @@ At hobby scale the cloud bill is cents; hosting dominates.
   and deletion: **done** (2026-12-03). Live model: 256-D embeddings, threshold
   0.80; same synthetic voice 1.00, different 0.699. Live HTTP enroll/identify/
   delete confirmed.
-* **M5** — Pi client for the ReSpeaker V2 (button/LED, PTT, local command
-  grammar).
-* **M6** — LAN production (firewall, static lease, backups, monitoring).
+* **M5** — Pi client for the ReSpeaker V2: **deployed**
+  (`tools/madam_client.py`).  HAT-button push-to-talk, saved game, `/v1/turn`,
+  WAV playback, text/file test modes, optional M4 speaker ID.  Local command
+  grammar remains a later refinement.
+* **M6** — LAN production (change token, firewall, static lease, backups,
+  monitoring).
 * **M7** — VPS migration (TLS, data copy, DNS).

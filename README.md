@@ -24,7 +24,7 @@ still disconnected because the HAT covers the 40-pin header.
 | Power | new **5.1 V/2.5 A** supply; `throttled=0x0`, 45–46 °C under playback |
 | Audio routing | PipeWire default sink **and** source both point at the HAT |
 | Old software | `aiychatgpt` user service stopped + disabled; files kept |
-| Agent | **M0–M4 live** on `vicstp` `http://192.168.68.131:8787`; Groq `gpt-oss-20b` (quality 120b), deterministic word game, SQLite, Docker, Whisper STT + Google Chirp3 TTS + `/v1/turn`, local speaker ID |
+| Agent | **M0–M5 live** on `vicstp` `http://192.168.68.131:8787`; Groq `gpt-oss-20b` (quality 120b), deterministic word game, SQLite, Docker, Whisper STT + Google Chirp3 TTS + `/v1/turn`, local speaker ID, Pi PTT client |
 
 ## Quick start
 
@@ -54,7 +54,29 @@ the old USB adapter, set `KM_MIC_DEVICE`/`KM_OUT_DEVICE=plughw:CARD=Device` and
 `KM_MIC_CHANNELS=1`; for the old AIY button/LED set `KM_BUTTON_PIN=27
 KM_LED_PIN=17`.
 
-## Agent (M0–M4) — live on the LAN
+## Pi client (M5)
+
+The push-to-talk client lives at `/home/vic/km/madam_client.py` (source:
+`tools/madam_client.py`):
+
+```bash
+export MADAM_BASE_URL=http://192.168.68.131:8787
+export MADAM_DEVICE_TOKEN=...
+/home/vic/km/madam_client.py --new-game --players Vic
+/home/vic/km/madam_client.py                 # hold HAT button, speak, release
+/home/vic/km/madam_client.py --once          # one turn
+/home/vic/km/madam_client.py --file /tmp/status.wav   # test without the button
+/home/vic/km/madam_client.py --record-seconds 3       # fixed test recording
+/home/vic/km/madam_client.py --text status            # text-only agent call
+/home/vic/km/madam_client.py --identify               # optional M4 speaker ID
+```
+
+The client remembers the game in `~/.local/state/madam/game.json`, records
+with `arecord` while GPIO17 is held, calls `/v1/turn`, prints the transcript
+and reply, and plays the returned WAV. There is no GPIO LED in the current HAT
+build; the HAT’s APA102s are not enabled yet.
+
+## Agent (M0–M5) — live on the LAN
 
 A text **and voice** agent is running on this workstation as a Docker
 container:
@@ -82,7 +104,10 @@ cd agent && docker compose ps
   `/secrets`; never baked into the image.
 * Docs: `docs/agent-architecture.md`, `docs/word-game.md`, `agent/README.md`.
 * Tests: `cd agent && .venv/bin/python -m pytest` **36 passing**.
-* Next: M5 Pi client.
+* Pi client: `tools/madam_client.py` deployed at `/home/vic/km/madam_client.py`;
+  push-to-talk, `/v1/turn`, WAV playback, saved game, optional speaker ID.
+* Next: confirm the HAT-button loop, then M6 LAN production (change token,
+  firewall, lease, backups).
 
 ## Layout
 
@@ -97,9 +122,11 @@ docs/agent-architecture.md     agent deployment, Groq policy, milestones
 docs/word-game.md              last-letter word game rules and API
 tools/pi.py               run a command on the Pi over SSH (paramiko)
 tools/hw_check.py         hardware self-test, runs on the Pi (HAT defaults)
+tools/madam_client.py     M5 push-to-talk client, runs on the Pi
 tools/respeaker-2mic-v2_0-overlay.dts   HAT overlay with codec supply links
 agent/                    FastAPI agent + SQLite + tests + Docker (M0–M3)
 examples/voicekit.toml    proposed config for the future voicekit app
+examples/madam-client.env.example   Pi client defaults
 ```
 
 ## What was found (short version)
@@ -138,7 +165,8 @@ examples/voicekit.toml    proposed config for the future voicekit app
    the console input.
 3. Make the JST speaker connection permanent once the provisional wiring is
    confirmed (it already sounds comfortable and clear).
-4. M3 is done (STT/TTS/`/v1/turn`/cache); M4 is done (WeSpeaker
-   enroll/identify/consent/delete). Next is M5, the Pi push-to-talk client.
+4. M3/M4 are done (STT/TTS/`/v1/turn`/cache and WeSpeaker
+   enroll/identify/consent/delete). M5 is deployed; the remaining physical
+   check is the HAT-button loop. Next is M6 LAN production.
 
 Everything else can be prepared remotely.
