@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,19 @@ class Settings:
     llm_narrate: bool = True
     llm_quality: bool = False
     llm_reasoning_effort: str = "low"
+
+    stt_provider: str = "groq"
+    stt_base_url: str = "https://api.groq.com/openai/v1"
+    stt_language: str = "nl"
+    stt_timeout: float = 30.0
+    stt_max_upload_bytes: int = 15_000_000
+
+    tts_language: str = "nl-BE"
+    tts_voice: str = "nl-BE-Chirp3-HD-Achernar"
+    tts_sample_rate: int = 24000
+    tts_cache_dir: str = ""
+    tts_timeout: float = 20.0
+    google_application_credentials: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -68,6 +82,28 @@ class Settings:
             llm_reasoning_effort=os.environ.get(
                 "LLM_REASONING_EFFORT", "low"
             ),
+            stt_provider=os.environ.get("STT_PROVIDER", "groq"),
+            stt_base_url=os.environ.get(
+                "STT_BASE_URL",
+                os.environ.get(
+                    "LLM_BASE_URL", "https://api.groq.com/openai/v1"
+                ),
+            ),
+            stt_language=os.environ.get("STT_LANGUAGE", "nl"),
+            stt_timeout=float(os.environ.get("STT_TIMEOUT", "30")),
+            stt_max_upload_bytes=int(
+                os.environ.get("MADAM_MAX_AUDIO_BYTES", "15000000")
+            ),
+            tts_language=os.environ.get("TTS_LANGUAGE", "nl-BE"),
+            tts_voice=os.environ.get(
+                "TTS_VOICE", "nl-BE-Chirp3-HD-Achernar"
+            ),
+            tts_sample_rate=int(os.environ.get("TTS_SAMPLE_RATE", "24000")),
+            tts_cache_dir=os.environ.get("MADAM_TTS_CACHE_DIR", ""),
+            tts_timeout=float(os.environ.get("TTS_TIMEOUT", "20")),
+            google_application_credentials=os.environ.get(
+                "GOOGLE_APPLICATION_CREDENTIALS", ""
+            ),
         )
 
     @property
@@ -77,4 +113,21 @@ class Settings:
     @property
     def llm_enabled(self) -> bool:
         return bool(self.llm_api_key)
+
+    @property
+    def stt_enabled(self) -> bool:
+        return bool(self.llm_api_key) and self.stt_provider == "groq"
+
+    @property
+    def tts_enabled(self) -> bool:
+        return (
+            self.tts_provider == "google"
+            and bool(self.google_application_credentials)
+        )
+
+    @property
+    def tts_cache_path(self) -> str:
+        if self.tts_cache_dir:
+            return self.tts_cache_dir
+        return str(Path(self.db_path).resolve().parent / "tts")
 

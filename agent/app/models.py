@@ -59,4 +59,9 @@ class HealthResponse(BaseModel):
     llm_enabled: bool
     llm_narrate: bool
     llm_quality: bool
+    stt_model: str
+    stt_enabled: bool
+    tts_provider: str
+    tts_voice: str
+    tts_enabled: bool
     auth_enabled: bool

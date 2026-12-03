@@ -9,6 +9,7 @@ services:
       - .env
     volumes:
       - ./data:/data
+      - ./secrets:/secrets:ro
     healthcheck:
       test:
         - CMD

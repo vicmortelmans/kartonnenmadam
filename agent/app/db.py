@@ -231,3 +231,29 @@ class GameRepository:
                     (game_id, player["id"], int(player.get("score", 0))),
                 )
 
+
+class TTSCacheRepository:
+    """Lookup and insert rows in the ``tts_cache`` table."""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def get(self, key: str) -> dict[str, Any] | None:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT hash, text, voice, audio_path, created_at "
+                "FROM tts_cache WHERE hash = ?",
+                (key,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def put(
+        self, key: str, text: str, voice: str, audio_path: str
+    ) -> None:
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO tts_cache "
+                "(hash, text, voice, audio_path, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (key, text, voice, audio_path, utcnow()),
+            )

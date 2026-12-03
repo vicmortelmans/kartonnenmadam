@@ -1,8 +1,11 @@
 """Application service: game lifecycle and the text-only agent loop."""
 from __future__ import annotations
 
+import io
 import logging
 import uuid
+import wave
+from dataclasses import dataclass
 from typing import Any
 
 from app.config import Settings
@@ -16,12 +19,58 @@ from app.models import (
     GameResponse,
 )
 from app.providers.llm import LLMClient
+from app.providers.stt import STTClient, STTError
+from app.providers.tts import TTSClient
+from app.tts_cache import TTSCache
 
 logger = logging.getLogger(__name__)
 
 
 class GameNotFound(Exception):
     pass
+
+
+class TurnUnavailable(Exception):
+    pass
+
+
+class AudioValidationError(ValueError):
+    pass
+
+
+@dataclass
+class TurnResult:
+    transcript: str
+    reply: str
+    game_id: str | None
+    state: dict[str, Any] | None
+    audio: bytes
+    tts_cached: bool
+
+
+def validate_wav(audio: bytes, max_bytes: int) -> None:
+    """Accept only short 16-bit WAV files, which keeps provider cost bounded."""
+    if len(audio) > max_bytes:
+        raise AudioValidationError("audio file is too large")
+    if len(audio) < 44:
+        raise AudioValidationError("audio file is too short")
+    try:
+        with wave.open(io.BytesIO(audio), "rb") as handle:
+            channels = handle.getnchannels()
+            width = handle.getsampwidth()
+            rate = handle.getframerate()
+            frames = handle.getnframes()
+    except (wave.Error, EOFError) as exc:
+        raise AudioValidationError("audio is not a valid WAV file") from exc
+    if channels not in {1, 2}:
+        raise AudioValidationError("WAV must be mono or stereo")
+    if width != 2:
+        raise AudioValidationError("WAV must be 16-bit PCM")
+    if rate < 8000 or rate > 48000:
+        raise AudioValidationError("unsupported WAV sample rate")
+    duration = frames / rate if rate else 0
+    if duration < 0.2 or duration > 30:
+        raise AudioValidationError("WAV duration must be 0.2–30 seconds")
 
 
 HELP = (
@@ -101,10 +150,16 @@ class GameService:
         repo: GameRepository,
         settings: Settings,
         llm: LLMClient | None = None,
+        stt: STTClient | None = None,
+        tts: TTSClient | None = None,
+        tts_cache: TTSCache | None = None,
     ):
         self.repo = repo
         self.settings = settings
         self.llm = llm
+        self.stt = stt
+        self.tts = tts
+        self.tts_cache = tts_cache
 
 
     def create_game(self, request: CreateGameRequest) -> GameResponse:
@@ -181,6 +236,41 @@ class GameService:
             except Exception as exc:  # noqa: BLE001 - provider fallback
                 logger.warning("LLM agent failed; using rules: %s", exc)
         return self._agent_text_rules(request, engine, state)
+
+    def turn(
+        self,
+        audio: bytes,
+        game_id: str | None = None,
+        player_id: str | None = None,
+        language: str | None = None,
+    ) -> TurnResult:
+        """WAV in → transcript → agent reply → cached TTS WAV out."""
+        if self.stt is None or self.tts is None or self.tts_cache is None:
+            raise TurnUnavailable("STT or TTS is not configured")
+        validate_wav(audio, self.settings.stt_max_upload_bytes)
+        stt_language = (language or self.settings.stt_language).strip()
+        stt_language = stt_language.split("-")[0].lower() or "nl"
+        transcript = self.stt.transcribe(audio, stt_language).strip()
+        if not transcript:
+            raise STTError("no speech recognized")
+        response = self.agent_text(
+            AgentRequest(
+                text=transcript,
+                game_id=game_id,
+                player_id=player_id,
+            )
+        )
+        audio_bytes, cached = self.tts_cache.get_or_synthesize(
+            self.tts, response.reply
+        )
+        return TurnResult(
+            transcript=transcript,
+            reply=response.reply,
+            game_id=response.game_id,
+            state=response.state,
+            audio=audio_bytes,
+            tts_cached=cached,
+        )
 
     def _is_simple_command(self, text: str) -> bool:
         """Explicit commands and single words bypass the LLM."""

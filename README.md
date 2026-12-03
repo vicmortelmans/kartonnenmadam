@@ -24,7 +24,7 @@ still disconnected because the HAT covers the 40-pin header.
 | Power | new **5.1 V/2.5 A** supply; `throttled=0x0`, 45–46 °C under playback |
 | Audio routing | PipeWire default sink **and** source both point at the HAT |
 | Old software | `aiychatgpt` user service stopped + disabled; files kept |
-| Agent | **M0–M2 live** on `vicstp` `http://192.168.68.131:8787`; Groq `gpt-oss-20b` (quality 120b), deterministic word game, SQLite, Docker |
+| Agent | **M0–M3 live** on `vicstp` `http://192.168.68.131:8787`; Groq `gpt-oss-20b` (quality 120b), deterministic word game, SQLite, Docker, Whisper STT + Google Chirp3 TTS + `/v1/turn` |
 
 ## Quick start
 
@@ -54,9 +54,10 @@ the old USB adapter, set `KM_MIC_DEVICE`/`KM_OUT_DEVICE=plughw:CARD=Device` and
 `KM_MIC_CHANNELS=1`; for the old AIY button/LED set `KM_BUTTON_PIN=27
 KM_LED_PIN=17`.
 
-## Agent (M0–M2) — live on the LAN
+## Agent (M0–M3) — live on the LAN
 
-A text-only agent is running on this workstation as a Docker container:
+A text **and voice** agent is running on this workstation as a Docker
+container:
 
 ```bash
 curl http://192.168.68.131:8787/v1/health
@@ -70,9 +71,15 @@ cd agent && docker compose ps
 * LLM: Groq `openai/gpt-oss-20b` (quality switch `gpt-oss-120b`) interprets
   free-form text via validated tools; the engine owns scores; narration has a
   safety check and falls back to deterministic Dutch.
+* Voice: `POST /v1/turn` takes a WAV, runs Groq Whisper
+  (`whisper-large-v3-turbo`), calls the game agent, and returns Google
+  Chirp3-HD `nl-BE` WAV. Transcript/reply are percent-encoded in
+  `X-Madam-*` headers; WAVs are cached under `agent/data/tts`.
+* Google credentials: `agent/secrets/cloud_speech.json`, mounted read-only at
+  `/secrets`; never baked into the image.
 * Docs: `docs/agent-architecture.md`, `docs/word-game.md`, `agent/README.md`.
-* Tests: `cd agent && python3 -m pytest` (23 passing in the dev venv).
-* Next: M3 STT/TTS, M4 speaker ID, M5 Pi client.
+* Tests: `cd agent && .venv/bin/python -m pytest` **31 passing**.
+* Next: M4 speaker ID, M5 Pi client.
 
 ## Layout
 
@@ -88,7 +95,7 @@ docs/word-game.md              last-letter word game rules and API
 tools/pi.py               run a command on the Pi over SSH (paramiko)
 tools/hw_check.py         hardware self-test, runs on the Pi (HAT defaults)
 tools/respeaker-2mic-v2_0-overlay.dts   HAT overlay with codec supply links
-agent/                    FastAPI agent + SQLite + tests + Docker (M0/M1)
+agent/                    FastAPI agent + SQLite + tests + Docker (M0–M3)
 examples/voicekit.toml    proposed config for the future voicekit app
 ```
 
@@ -128,7 +135,7 @@ examples/voicekit.toml    proposed config for the future voicekit app
    the console input.
 3. Make the JST speaker connection permanent once the provisional wiring is
    confirmed (it already sounds comfortable and clear).
-4. Then M3: Groq Whisper STT + Google Chirp3-HD TTS + `/v1/turn`, followed by
-   the Pi client.
+4. M3 is done: Groq Whisper STT + Google Chirp3-HD TTS + `/v1/turn` +
+   TTS cache. Next is M4 speaker ID and the M5 Pi client.
 
 Everything else can be prepared remotely.

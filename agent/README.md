@@ -1,14 +1,17 @@
-# Kartonnen Madam agent — M0–M2
+# Kartonnen Madam agent — M0–M3
 
-Agent service with a deterministic **last-letter word game** and a Groq
-natural-language front end.  The Raspberry Pi/audio client comes later; the
-text loop is testable with `curl` today.
+Agent service with a deterministic **last-letter word game**, a Groq
+natural-language front end, and a voice turn endpoint (Groq Whisper STT +
+Google Chirp3-HD TTS).  The Raspberry Pi/audio client comes next; the text and
+audio loops are testable with `curl` today.
 
 ## What is here
 
 * FastAPI service on port **8787**
-* SQLite game/turn/score storage (`data/madam.db`)
+* SQLite game/turn/score storage (`data/madam.db`) and TTS WAV cache
 * Deterministic word-game engine, Dutch narration, Groq LLM interpretation (M2)
+* `POST /v1/turn`: WAV in → transcript → game reply → WAV out (M3)
+* Groq `whisper-large-v3-turbo` STT and Google Chirp3-HD `nl-BE` TTS
 * Bearer-token auth (`MADAM_DEVICE_TOKEN`; disabled if empty)
 * Dockerfile + Compose for `vicstp` / later VPS
 
@@ -29,9 +32,15 @@ MADAM_DB_PATH=/tmp/madam.db MADAM_DEVICE_TOKEN=dev-token \
 ```bash
 cd agent
 cp .env.example .env        # edit the token; never commit it
+mkdir -p secrets
+cp ~/cloud_speech.json secrets/cloud_speech.json && chmod 600 secrets/cloud_speech.json
 docker compose up -d --build
 curl http://127.0.0.1:8787/v1/health
 ```
+
+Compose mounts `./secrets` read-only at `/secrets`; `.env` sets
+`GOOGLE_APPLICATION_CREDENTIALS=/secrets/cloud_speech.json`.  The Google key is
+never baked into the image.
 
 On the LAN, the Pi calls `http://192.168.68.131:8787`; keep the port firewalled
 to `192.168.68.0/24`.
@@ -53,6 +62,13 @@ curl -s -X POST http://127.0.0.1:8787/v1/games/<id>/actions \
 curl -s -X POST http://127.0.0.1:8787/v1/agent \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"text":"poes","game_id":"<id>","player_id":"p2"}'
+
+# WAV in / WAV out (headers are percent-encoded)
+curl -sS -D /tmp/madam.headers \
+  -H "Authorization: Bearer $TOKEN" \
+  -F file=@turn.wav -F game_id="<id>" -F player_id=p1 \
+  -o /tmp/madam-reply.wav \
+  http://127.0.0.1:8787/v1/turn
 ```
 
 Text commands: a single word submits; `pas`, `status`, `stop`/`einde`, `help`.
@@ -90,10 +106,30 @@ The natural-language `/v1/agent` endpoint uses Groq when `GROQ_API_KEY` is set:
 If the provider fails, `/v1/agent` falls back to the deterministic text parser.
 `/v1/games/{id}/actions` never calls the LLM.
 
+## M3: voice turns
+
+`POST /v1/turn` accepts a multipart WAV (`file`) and optional `game_id`,
+`player_id`, `language`; it returns `audio/wav` with:
+
+* `X-Madam-Transcript` — percent-encoded Whisper transcript
+* `X-Madam-Reply` — percent-encoded Dutch reply
+* `X-Madam-Game-Id`
+* `X-Madam-TTS-Cache: hit|miss`
+
+Input must be 16-bit PCM WAV, mono/stereo, 8–48 kHz, 0.2–30 s.  STT uses Groq
+`whisper-large-v3-turbo`; TTS uses Google Chirp3-HD `nl-BE`
+(`nl-BE-Chirp3-HD-Achernar`, 24 kHz `LINEAR16`).  WAVs are cached by
+text+voice hash under `MADAM_TTS_CACHE_DIR` and recorded in the `tts_cache`
+table.
+
+Environment (see `.env.example`): `GROQ_API_KEY`, `STT_MODEL`,
+`STT_LANGUAGE`, `GOOGLE_APPLICATION_CREDENTIALS`, `TTS_VOICE`, `TTS_LANGUAGE`,
+`TTS_SAMPLE_RATE`, `MADAM_TTS_CACHE_DIR`.  The Google service-account JSON is
+mounted at `/secrets/cloud_speech.json` and is never committed.
+
 ## Next milestones
 
-* M2: Groq `openai/gpt-oss-20b` (quality switch `gpt-oss-120b`) via the
-  OpenAI-compatible client; LLM narration/referee with validated tools.
-* M3: Groq Whisper STT + Google Chirp3 `nl-BE` TTS + `/v1/turn`.
 * M4: local speaker embeddings/enrollment (sherpa-onnx/WeSpeaker).
 * M5: Pi client for the ReSpeaker V2.
+* M6: LAN production (firewall, lease, backups).
+* M7: VPS migration.

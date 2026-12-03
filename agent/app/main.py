@@ -1,14 +1,23 @@
-"""FastAPI entry point for the Kartonnen Madam agent (M0/M1)."""
+"""FastAPI entry point for the Kartonnen Madam agent (M0–M3)."""
 from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    UploadFile,
+)
+from fastapi.responses import JSONResponse, Response
 
 from app.config import Settings
-from app.db import Database, GameRepository
+from app.db import Database, GameRepository, TTSCacheRepository
 from app.models import (
     ActionResultResponse,
     ActionRequest,
@@ -19,14 +28,24 @@ from app.models import (
     HealthResponse,
 )
 from app.providers.llm import GroqLLM, LLMClient, LLMError
-from app.service import GameNotFound, GameService
+from app.providers.stt import GroqSTT, STTClient, STTError
+from app.providers.tts import GoogleTTS, TTSClient, TTSError
+from app.service import (
+    AudioValidationError,
+    GameNotFound,
+    GameService,
+    TurnUnavailable,
+)
+from app.tts_cache import TTSCache
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 def create_app(
     settings: Settings | None = None,
     llm: LLMClient | None = None,
+    stt: STTClient | None = None,
+    tts: TTSClient | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(
@@ -42,13 +61,44 @@ def create_app(
             logging.getLogger(__name__).warning(
                 "LLM disabled: %s", exc
             )
-    service = GameService(GameRepository(db), settings, llm=llm)
+    if stt is None and settings.stt_enabled:
+        try:
+            stt = GroqSTT(settings)
+        except STTError as exc:
+            logging.getLogger(__name__).warning(
+                "STT disabled: %s", exc
+            )
+    if tts is None and settings.tts_enabled:
+        try:
+            tts = GoogleTTS(settings)
+        except TTSError as exc:
+            logging.getLogger(__name__).warning(
+                "TTS disabled: %s", exc
+            )
+    tts_cache = None
+    if tts is not None:
+        tts_cache = TTSCache(
+            TTSCacheRepository(db),
+            settings.tts_cache_path,
+            f"{settings.tts_language}:{settings.tts_voice}",
+        )
+    service = GameService(
+        GameRepository(db),
+        settings,
+        llm=llm,
+        stt=stt,
+        tts=tts,
+        tts_cache=tts_cache,
+    )
 
     app = FastAPI(title="Kartonnen Madam agent", version=VERSION)
     app.state.settings = settings
     app.state.service = service
     app.state.db = db
     app.state.llm = llm
+    app.state.stt = stt
+    app.state.tts = tts
+    app.state.tts_cache = tts_cache
 
     def require_auth(authorization: str | None = Header(default=None)) -> None:
         if not settings.auth_enabled:
@@ -70,6 +120,11 @@ def create_app(
             llm_enabled=settings.llm_enabled,
             llm_narrate=settings.llm_narrate,
             llm_quality=settings.llm_quality,
+            stt_model=settings.stt_model,
+            stt_enabled=stt is not None,
+            tts_provider=settings.tts_provider,
+            tts_voice=settings.tts_voice,
+            tts_enabled=tts is not None,
             auth_enabled=settings.auth_enabled,
         )
 
@@ -80,6 +135,7 @@ def create_app(
             "version": VERSION,
             "health": "/v1/health",
             "docs": "/docs",
+            "turn": "/v1/turn",
         }
 
     @app.post("/v1/games", response_model=GameResponse, dependencies=auth)
@@ -110,6 +166,42 @@ def create_app(
     @app.post("/v1/agent", response_model=AgentResponse, dependencies=auth)
     def agent(request: AgentRequest) -> AgentResponse:
         return service.agent_text(request)
+
+    @app.post("/v1/turn", dependencies=auth)
+    def turn(
+        file: UploadFile = File(...),
+        game_id: str | None = Form(default=None),
+        player_id: str | None = Form(default=None),
+        language: str | None = Form(default=None),
+    ) -> Response:
+        audio = file.file.read(settings.stt_max_upload_bytes + 1)
+        if not audio:
+            raise HTTPException(status_code=400, detail="empty audio upload")
+        if len(audio) > settings.stt_max_upload_bytes:
+            raise HTTPException(status_code=413, detail="audio file too large")
+        try:
+            result = service.turn(audio, game_id, player_id, language)
+        except TurnUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except AudioValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except STTError as exc:
+            status = 422 if "no speech" in str(exc).lower() else 502
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        except TTSError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        headers = {
+            "X-Madam-Transcript": quote(result.transcript, safe=""),
+            "X-Madam-Reply": quote(result.reply, safe=""),
+            "X-Madam-Game-Id": result.game_id or "",
+            "X-Madam-TTS-Cache": "hit" if result.tts_cached else "miss",
+            "Content-Disposition": 'inline; filename="reply.wav"',
+        }
+        return Response(
+            content=result.audio, media_type="audio/wav", headers=headers
+        )
 
     @app.exception_handler(GameNotFound)
     def game_not_found(_request, exc: GameNotFound) -> JSONResponse:
