@@ -1,31 +1,147 @@
 # Hardware: wiring, audio devices, measurements
 
-## The device as it stands
+## Current build (2026-12-03): ReSpeaker 2-Mics Pi HAT V2.0
 
-The original AIY Voice HAT is **not** in the Pi any more (no ALC5645 card shows
-up, and there is no Google USB device). What remains is the cardboard box, the
-console button, a speaker with a volume control, and a GPIO breakout board.
-The microphone is a jack mic on a cheap USB audio converter.
+The USB audio adapter and jack mic are **no longer in the audio path**. The Pi
+now carries a ReSpeaker 2-Mics Pi HAT V2.0 directly on the 40-pin header, on
+the new 5.1 V/2.5 A supply, with the AIY speaker on the HAT’s JST amplifier.
+
+> **Do not use the old ribbon cable between the Pi and this HAT.** With the
+> ribbon, the TLV320AIC3104 codec never ACKed on I2C (no device at 0x18 after
+> unbinding the driver), capture failed, and the kernel logged `-121` I2C NAKs.
+> Mounting the HAT **directly** on the header fixed it immediately. If a
+> stand-off is needed, use a known-good 40-pin pass-through, not that ribbon.
 
 ```
-          USB                        3.5 mm jack
- jack mic ───► C-Media adapter ───► Pi 3B ───► volume control/amp ───► speaker
-                (card 2)             (card 1)
+AIY speaker ──JST──► ReSpeaker V2.0 HAT (TLV320AIC3104 + PAM8302-class amp)
+                         │ 40-pin, direct
+                         ▼
+                    Raspberry Pi 3B
 ```
 
-```
- console button ──4 wires──► GPIO breakout ──► 40-pin header
- volume control ──2 wires──► GPIO breakout ──► 40-pin header   (purpose TBD)
+### Audio devices
+
+| ALSA card | Name | Role | Notes |
+|---|---|---|---|
+| 0 | `vc4hdmi` | HDMI audio | unused |
+| 1 | `bcm2835 Headphones` | Pi 3.5 mm jack | unused; can stay as a fallback |
+| 2 | `seeed2micvoicec` | **HAT mics + JST speaker** | `simple-card`, TLV320AIC3104 at I2C 0x18, I2S |
+
+The HAT codec is a **TLV320AIC3104** (V2.0). The old V1 board uses a WM8960 at
+0x1a; do not apply this overlay to a V1 board.
+
+### Overlay and codec supplies
+
+`/boot/firmware/config.txt` has:
+
+```text
+dtoverlay=respeaker-2mic-v2_0-overlay
 ```
 
-The 4 button wires are almost certainly LED +, LED −, button contact, ground:
-the LED is driven directly from a GPIO in the old code. The 2 wires to the
-volume PCB are most likely 5 V and ground for a small amplifier board; if so,
-they are not software-controlled and the pot is analog. **Please confirm with a
-photo** — if those 2 wires are actually a GPIO/PWM control line, the volume is
-controllable and the plan changes.
+The upstream Seeed overlay is missing the codec supply links. The local,
+tracked copy is `tools/respeaker-2mic-v2_0-overlay.dts` and adds:
 
-## GPIO map
+* AVDD / IOVDD / DRVDD = 3.3 V (`vdd_3v3_reg`);
+* DVDD = 1.8 V (fixed-regulator declaration only; the HAT has its own LDO);
+* no `reset-gpios`: **AUD_RST (GPIO26) is held high by the HAT itself** and is
+  left as an input. Driving it from the Pi is not needed and caused contention.
+
+The overlay also enables `i2c1` and the I2S consumer. The codec answers at
+`0x18`; I2C1 is on GPIO2/3, I2S on GPIO18–21. The codec is bit/frame master
+with its 24.576 MHz clock.
+
+### Mixer and speaker level
+
+The JST amplifier is fed from the codec’s **LINE/LEFT_LOP** output, not the
+headphone output. The comfortable, persisted settings are:
+
+| Control | Value |
+|---|---|
+| `PCM` | 115 (−6.0 dB) |
+| `Line DAC` | 105 (−6.5 dB) |
+| `Line` | 7 (+7.0 dB), **unmuted** |
+
+Stored with `sudo alsactl store`; they survived a reboot. Higher settings
+(PCM 120 / Line DAC 118 / Line 9) clipped and distorted; much lower settings
+were barely audible. The JST connection is a provisional 2-wire connection to
+the AIY speaker and is confirmed working.
+
+### Capture and default routing
+
+Capture works with both channels:
+
+```bash
+arecord -D plughw:CARD=seeed2micvoicec -c 2 -r 48000 -f S16_LE -d 3 /tmp/mic.wav
+```
+
+A normal spoken take in a quiet room measured about **−32 dB mean / −13 dB
+peak**; the earlier dead-mic state was −60…−70 dB. An acoustic loopback (play
+the known Dutch TTS while recording from the HAT mics) transcribed through
+Google STT as:
+
+```text
+Dit is een test van de kartonnen madame
+```
+
+so the microphones really are capturing speech, not just noise.
+
+PipeWire/WirePlumber defaults now point at the HAT on both sides:
+
+```text
+Default Sink:   alsa_output.platform-soc_sound.stereo-fallback
+Default Source: alsa_input.platform-soc_sound.stereo-fallback
+```
+
+`pw-play FILE` and `arecord -D default …` both work. The `tools/51-usb-sink-low-priority.lua`
+rule is now irrelevant to the audio path and can be removed later; the USB
+adapter is not present. New code should still prefer explicit devices:
+
+```bash
+aplay  -D plughw:CARD=seeed2micvoicec FILE
+arecord -D plughw:CARD=seeed2micvoicec -c 2 -r 48000 -f S16_LE …
+```
+
+### Button and LED
+
+The arcade button and its LED are **disconnected**: the HAT’s 40-pin socket
+covers the whole header. The HAT has its own user button on **GPIO17** (input,
+idle high, press = low). There is no GPIO status LED on the HAT; its three
+APA102 LEDs are on SPI and are not enabled yet.
+
+`hw_check.py` therefore defaults to button GPIO17 and **no LED**:
+
+```bash
+/home/vic/km/hw_check.py pins
+/home/vic/km/hw_check.py button --seconds 15   # press the HAT button
+/home/vic/km/hw_check.py record --seconds 5
+/home/vic/km/hw_check.py play --path /home/vic/km/tts_test.wav --volume 0.8
+/home/vic/km/hw_check.py loop                 # hold HAT button, speak, release
+```
+
+To use the old arcade button/LED again, fit a 40-pin stacking header or wire
+the arcade switch in parallel with the HAT button and use the HAT’s APA102s (or
+a free GPIO) for status.
+
+### Power
+
+The new official 5.1 V/2.5 A supply reads `throttled=0x0`; the Pi sat at
+45–46 °C after playback. The HAT is powered directly from the 40-pin. If the
+HAT’s micro-USB power input is used as well, keep the grounds common and do not
+parallel mismatched 5 V supplies.
+
+### Known cosmetic issue
+
+The kernel logs `bcm2835-i2s ... I2S SYNC error!` at the start of a stream. It
+is transient; capture and playback both work, including the STT loopback. Keep
+an eye on it if audio ever starts glitching.
+
+## Historical USB audio setup (2026-11-30 / 2026-12-01)
+
+The notes below describe the previous USB-adapter wiring and are kept for
+reference. They are **not** the current configuration.
+
+
+## GPIO map (historical, 2026-11-30)
 
 | Function | BCM GPIO | Physical pin | Direction | Idle | Source |
 |---|---|---|---|---|---|
@@ -43,7 +159,7 @@ against the photo.
 system-wide, so either API works. For new code prefer `gpiozero`/`lgpio`
 (`RPi.GPIO` is unmaintained); keep the pins configurable.
 
-## Audio devices
+## Audio devices (historical, USB adapter)
 
 | ALSA card | Name | Role | Notes |
 |---|---|---|---|
@@ -115,7 +231,7 @@ default:
 * capture: `arecord -D plughw:CARD=Device -c 1 -r 48000 -f S16_LE`
   (or `pw-record`, which uses the default source)
 
-## 2026-12-01 rewiring: USB adapter in and out
+## 2026-12-01 rewiring: USB adapter in and out (historical)
 
 Vic moved both ends to the USB adapter (C-Media `0d8c:0014`):
 

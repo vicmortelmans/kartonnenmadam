@@ -36,28 +36,34 @@ first upgrade; stop that timer before doing another long upgrade.
 
 ## 2. Audio stack: PipeWire with explicit names
 
-The system runs PipeWire 0.3.65 + WirePlumber (the bookworm default). Keep it:
+The system runs PipeWire 1.2.7 + WirePlumber. Keep it:
 
-* it survives hot-plug of the USB adapter and mixes playback/capture;
+* it mixes playback/capture and survives hot-plug;
 * `pw-record` / `pw-play` / `wpctl` are already installed and work;
 * Python can use `sounddevice`/PortAudio through the ALSA→PipeWire plugin, or
   simply call `pw-record`/`pw-play`.
 
+**Current HAT (2026-12-03).** The ReSpeaker V2.0 is card
+`seeed2micvoicec`; use explicit ALSA names:
+
+* mic: `plughw:CARD=seeed2micvoicec`, 2 channels, 48 kHz
+* speaker: `plughw:CARD=seeed2micvoicec`
+* PipeWire default sink/source are already set to
+  `alsa_output.platform-soc_sound.stereo-fallback` and
+  `alsa_input.platform-soc_sound.stereo-fallback`.
+
 Rules for new code:
 
-* Address devices **by name**, never by card number:
-  * mic: `alsa_input.usb-C-Media_Electronics_Inc._USB_Audio_Device-00.mono-fallback`
-    (or ALSA `plughw:CARD=Device`)
-  * speaker: `alsa_output.platform-bcm2835_audio.stereo-fallback`
-    (or ALSA `plughw:CARD=Headphones`)
+* Address devices **by name**, never by card number.
 * The 2024 `/etc/asound.conf` (both defaults → card 1) is **gone** (backup at
-  `/etc/asound.conf.2024.bak`). ALSA’s default now goes through PipeWire, so
-  `arecord`/`aplay`/`mpg123` follow the PipeWire default source/sink. Verified
-  on 2026-11-30.
-* Keep `wpctl set-default 68` (Pi jack) as the default sink. Already done.
-* Set the mixer once at boot (`PCM` around 0 dB, or −6 dB for headroom) instead
-  of leaving it at −19.9 dB, otherwise speech will be quiet even with a good
-  mic. Use `alsactl store` or a systemd oneshot.
+  `/etc/asound.conf.2024.bak`). ALSA’s default now goes through PipeWire.
+* The HAT mixer is set to `PCM 115 / Line DAC 105 / Line 7 (unmuted)` and
+  stored with `alsactl store`; these survived a reboot. Higher values clipped
+  the JST amp, lower values were barely audible.
+* Do **not** use the old ribbon cable between Pi and HAT: it made the codec
+  disappear from I2C. Mount the HAT directly or use a known-good pass-through.
+* The HAT’s own button is GPIO17; the arcade button/LED are disconnected. Keep
+  pins configurable, and do not drive GPIO26 (AUD_RST) from the Pi.
 
 Latency target: 16 kHz mono is plenty for STT; record at 48 kHz and downsample
 with `ffmpeg`/`sox` only if a service requires it. Keep the raw take for
@@ -109,12 +115,12 @@ debugging when recognition fails.
 
 ## 5. Order of work
 
-1. Physical checks from `README.md` / `docs/hardware.md` (button, LED, tone,
-   microphone). **Blocking** for everything audio.
-2. Finish OS updates + reboot; re-check audio devices and defaults after the
-   kernel/mixer changes.
+1. ~~Physical audio checks (button, LED, tone, microphone).~~ Done: HAT mics
+   and JST speaker work; only the arcade button/LED wiring remains.
+2. ~~Finish OS updates + reboot; re-check audio devices and defaults.~~ Done.
 3. Build `voicekit` HAL + a local loopback mode: button press records a WAV,
-   LED shows state, a keypress/WAV playback returns it. No cloud yet.
+   LED shows state, a keypress/WAV playback returns it. No cloud yet. Use the
+   HAT button GPIO17 for now; add a status LED via APA102/stacking header later.
 4. Add STT → echo-back TTS. Measure latency and Dutch quality.
 5. Add the LLM/agent step, then tools and memory.
 6. Optional: wake word (openWakeWord), VAD (Silero), streaming, multiple

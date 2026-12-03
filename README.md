@@ -4,24 +4,26 @@ Working notes for reviving the old Google AIY Voice Kit (“Kartonnen Madam”,
 host `google`, `192.168.68.158`) and turning it into a voice terminal for a
 remote LLM/agent.
 
-Last session: **2026-11-30 / 2026-12-02**. Hardware revival notes are from
-2026-11-30; the agent scaffold (M0/M1) was added on 2026-12-02. Items marked
-“needs Vic” require ears, eyes or hands at the device.
+Last session: **2026-12-03**. The ReSpeaker 2-Mics Pi HAT V2.0 is now the
+audio path: HAT mics and JST speaker are working, the old USB adapter is out,
+and the new 5.1 V/2.5 A supply reads `throttled=0x0`. The arcade button/LED are
+still disconnected because the HAT covers the 40-pin header.
 
 ## TL;DR
 
-| Item | State on 2026-11-30 |
+| Item | State on 2026-12-03 |
 |---|---|
 | Board | Raspberry Pi 3 Model B rev 1.2, 1 GB RAM, 28 GB SD card |
-| OS | Raspberry Pi OS 64-bit **bookworm** (Debian 12), now kernel **6.12.115** after the 2026-11-30 upgrade |
-| Network | Wi-Fi via the built-in `brcmfmac` (works now), `google.local`, SSH on |
-| Button | GPIO **27**, input with pull-up; idle = high (released) |
-| Button LED | GPIO **17**, output; idle = low (off) |
-| Microphone | USB adapter `0d8c:0014` (C-Media / Unitek Y-247A); ADC confirmed working, mic path still under test |
-| Speaker | USB adapter output → amplified speaker; Pi jack unused. “Speaker” mixer raised from −23 dB to ~0 dB |
-| Old software | `aiychatgpt` user service was running; **stopped + disabled**, files kept |
-| Updates | 532 packages upgraded, 94 new, 4 removed; `dpkg` clean, rebooted onto 6.12 |
-| Audio routing | PipeWire 1.2.7; default sink pinned to the Pi jack by a WirePlumber rule |
+| OS | Raspberry Pi OS 64-bit **bookworm** (Debian 12), kernel **6.12.115** |
+| Network | Wi-Fi via the built-in `brcmfmac`, `google.local`, SSH key auth |
+| Audio HAT | **ReSpeaker 2-Mics Pi HAT V2.0**, direct on the 40-pin header |
+| Microphone | HAT mics, card `seeed2micvoicec`; capture works, acoustic loopback transcribed |
+| Speaker | HAT JST amplifier → AIY speaker; `PCM 115 / Line DAC 105 / Line 7` |
+| Button | HAT user button **GPIO17**, input, idle high; arcade button disconnected |
+| LED | none on GPIO; HAT APA102 LEDs on SPI not enabled yet |
+| Power | new **5.1 V/2.5 A** supply; `throttled=0x0`, 45–46 °C under playback |
+| Audio routing | PipeWire default sink **and** source both point at the HAT |
+| Old software | `aiychatgpt` user service stopped + disabled; files kept |
 | Agent | **M0–M2 live** on `vicstp` `http://192.168.68.131:8787`; Groq `gpt-oss-20b` (quality 120b), deterministic word game, SQLite, Docker |
 
 ## Quick start
@@ -39,15 +41,18 @@ Hardware self-test lives on the Pi at `/home/vic/km/hw_check.py`
 
 ```bash
 ssh vic@google.local
-/home/vic/km/hw_check.py pins            # pin states
-/home/vic/km/hw_check.py led --blinks 5  # LED on GPIO17
-/home/vic/km/hw_check.py button --seconds 15   # press the button while it watches
-/home/vic/km/hw_check.py loop            # hold button, speak, release, hear it back
-/home/vic/km/hw_check.py record --seconds 5    # mic level report
-/home/vic/km/hw_check.py play --volume 0.4    # 440 Hz on the USB adapter output
-/home/vic/km/hw_check.py play --path /home/vic/km/tts_test.wav --volume 0.8   # Dutch TTS
+/home/vic/km/hw_check.py pins            # HAT button GPIO17; no GPIO LED
+/home/vic/km/hw_check.py button --seconds 15   # press the HAT button while it watches
+/home/vic/km/hw_check.py record --seconds 5    # HAT mics + level report
+/home/vic/km/hw_check.py play --path /home/vic/km/tts_test.wav --volume 0.8
+/home/vic/km/hw_check.py loop            # hold HAT button, speak, release, hear it back
 /home/vic/km/hw_check.py all             # everything in sequence
 ```
+
+The HAT audio defaults are `plughw:CARD=seeed2micvoicec` with 2 channels. For
+the old USB adapter, set `KM_MIC_DEVICE`/`KM_OUT_DEVICE=plughw:CARD=Device` and
+`KM_MIC_CHANNELS=1`; for the old AIY button/LED set `KM_BUTTON_PIN=27
+KM_LED_PIN=17`.
 
 ## Agent (M0–M2) — live on the LAN
 
@@ -81,63 +86,49 @@ docs/voice-assistant-plan.md   STT/LLM/TTS architecture, services, costs, phases
 docs/agent-architecture.md     agent deployment, Groq policy, milestones
 docs/word-game.md              last-letter word game rules and API
 tools/pi.py               run a command on the Pi over SSH (paramiko)
-tools/hw_check.py         hardware self-test, runs on the Pi
+tools/hw_check.py         hardware self-test, runs on the Pi (HAT defaults)
+tools/respeaker-2mic-v2_0-overlay.dts   HAT overlay with codec supply links
 agent/                    FastAPI agent + SQLite + tests + Docker (M0/M1)
 examples/voicekit.toml    proposed config for the future voicekit app
 ```
 
 ## What was found (short version)
 
-* The Pi is healthy: Bookworm 64-bit on a 28 GB card, 20 GB free, 43 °C,
-  booted with a desktop install present but `multi-user.target` as default
-  (so it boots to a console, not to X).
-* `aiychatgpt.service` (user unit) was still enabled and running. It is the
-  2024 prototype: button on GPIO27, LED on GPIO17, Google STT/TTS + OpenAI
-  `gpt-3.5-turbo`, audio via `arecord`/`mpg123`. It was stopped and disabled
-  so the pins and audio devices are free; the code and venv are untouched in
-  `~/aiychatgpt`.
-* The USB adapter is the microphone (`card 2`, “Device”). It also has a
-  playback side, but nothing is connected to it as far as we know.
-* Cloud credentials were tested: the **OpenAI key is revoked** (HTTP 401), but
-  the Google service account still works. Google STT (`nl-BE`) and TTS
-  (`nl-BE`) completed a synthetic round trip
-  (“Hallo dit is een test van de kartonnen madame”). A Dutch TTS test WAV is
-  waiting at `/home/vic/km/tts_test.wav` for the speaker check.
-* Playback to the Pi’s 3.5 mm jack works from the software side (PipeWire
-  reports no errors). The old `/etc/asound.conf` was removed: it forced the
-  ALSA default to card 1, which broke default capture; ALSA now routes through
-  PipeWire, so `arecord`/`aplay`/`mpg123` defaults match the hardware.
-* **Capture measured only −73 dB mean / −61 dB peak** over several takes
-  (mono and stereo, AGC on and direct ALSA). That is consistent with the
-  converter’s noise floor, but also with a healthy low-gain mic in a silent
-  room at night. A 440 Hz tone played through the speaker was not picked up
-  either (−81 dB in the 440 Hz band), but the analog pot may have been at zero.
-  A spoken test and a cable loopback are needed to tell “quiet room” from “dead
-  input”.
-* The tone may simply have been inaudible: the analog volume pot is in the
-  chain and its position is unknown, and the Pi mixer was at −19.9 dB.
-* Security note: the old OpenAI key in `~/.env` is **already revoked**
-  (HTTP 401) and also appears in `home.org_archive`; it just needs replacing,
-  not rotating. The Google service-account key (`~/cloud_speech.json`) and OAuth
-  client secret (`~/assistant.json`) still work and are sensitive — keep them
-  mode 600 (done) and rotate if this box leaves the house. `ufw` and
-  `unattended-upgrades` are not installed yet.
+* The Pi is healthy: Bookworm 64-bit on a 28 GB card, kernel 6.12.115,
+  booting to console. The new 5.1 V/2.5 A supply reads `throttled=0x0`.
+* **The ribbon cable was the killer.** With the HAT on the old ribbon, the
+  TLV320AIC3104 never answered on I2C, capture failed, and the kernel logged
+  `-121` NAKs. Mounting the HAT **directly** on the 40-pin header fixed it.
+* The V2.0 overlay is installed and extended with the codec supply links
+  (AVDD/IOVDD/DRVDD 3.3 V, DVDD 1.8 V); source in
+  `tools/respeaker-2mic-v2_0-overlay.dts`. `AUD_RST` is driven by the HAT and
+  is left alone.
+* **HAT audio works:** card `seeed2micvoicec`; 2-channel capture; JST speaker
+  on the `LINE` output. Comfortable persisted settings are
+  `PCM 115 / Line DAC 105 / Line 7 (unmuted)`.
+* **End-to-end proof:** an acoustic loopback (TTS through the JST speaker,
+  recorded by the HAT mics) transcribed via Google STT as
+  “Dit is een test van de kartonnen madame”.
+* PipeWire default sink **and** source now point at the HAT; `pw-play` and
+  `arecord -D default` both work. Mixer and default nodes survived a reboot.
+* The arcade button/LED are disconnected because the HAT covers the header;
+  the HAT’s own button on GPIO17 is available, but no GPIO LED is. The HAT’s
+  APA102 LEDs are on SPI and not enabled.
+* `aiychatgpt.service` remains stopped and disabled; its files/venv are kept.
+* Cloud credentials: the **OpenAI key is revoked** (HTTP 401); the Google
+  service account still works for STT/TTS `nl-BE`. Keep `cloud_speech.json`
+  mode 600; `ufw`/`unattended-upgrades` are still not installed.
 
-## Needs Vic (next session, ~15 minutes)
+## Needs Vic (next steps)
 
-1. **Photo of the wiring**: GPIO header → button (4 wires), GPIO header →
-   volume PCB (2 wires), USB adapter jacks, speaker jack. This settles the pin
-   map and what the 2-wire “volume control” actually is (power for an amp
-   board? a pot?).
-2. Run `hw_check.py led --blinks 5` and say whether the button light blinks.
-3. Run `hw_check.py button --seconds 15` and press the button a few times.
-4. Turn the volume pot to a normal level, run
-   `hw_check.py play --volume 0.2` and say whether the 440 Hz tone is heard
-   (and whether the hiss changes with the pot).
-5. Record 5 s while speaking: `hw_check.py record --seconds 5`. If it stays at
-   −60 dB, try another mic/headset, check that the plug is in the **mic** jack,
-   try TRS vs TRRS, and (best isolation) connect a 3.5 mm cable from the
-   adapter’s output to its mic input and play a quiet tone — see
-   `docs/hardware.md`.
+1. Run `/home/vic/km/hw_check.py button --seconds 15` and press the HAT
+   button a few times; then try `loop` (hold button, speak, release).
+2. Decide how to restore the arcade button/LED: a 40-pin stacking header, the
+   HAT button pads, or the APA102 LEDs. The current build is audio-only for
+   the console input.
+3. Make the JST speaker connection permanent once the provisional wiring is
+   confirmed (it already sounds comfortable and clear).
+4. Then M3: Groq Whisper STT + Google Chirp3-HD TTS + `/v1/turn`, followed by
+   the Pi client.
 
-Everything else can be prepared remotely while waiting for that.
+Everything else can be prepared remotely.

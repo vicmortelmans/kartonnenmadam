@@ -209,3 +209,33 @@ offload STT/LLM/TTS; record-then-upload first, add streaming/VAD/wake word
 later; hybrid VPS + cloud STT + local Piper TTS. That is broadly the plan in
 `docs/voice-assistant-plan.md`, with a few corrections (Piper on a Pi 3 is not
 free latency-wise; a VPS is optional for a first version).
+## 2026-12-03 — ReSpeaker 2-Mics Pi HAT V2.0 audio bring-up
+
+* Fitted the new official **5.1 V/2.5 A** supply; `vcgencmd get_throttled` is
+  `0x0`, 45–46 °C after playback. The old USB audio adapter is out of the path.
+* The HAT was first connected through a ribbon cable. The TLV320AIC3104 never
+  ACKed on I2C (no device at 0x18 after unbinding the driver), capture failed,
+  and the kernel logged `-121` NAKs. **Mounting the HAT directly on the 40-pin
+  header fixed it immediately.** Do not use that ribbon.
+* Installed the Seeed `respeaker-2mic-v2_0-overlay`; extended it locally
+  (`tools/respeaker-2mic-v2_0-overlay.dts`) with the codec supplies omitted
+  upstream: AVDD/IOVDD/DRVDD = 3.3 V, DVDD = 1.8 V. `AUD_RST` (GPIO26) is
+  driven high by the HAT; leave it as an input (driving it caused contention).
+* Card `seeed2micvoicec` appears; codec at 0x18; I2C1 and I2S pins are muxed.
+  Capture works on 2 channels. A quiet-room take measured about −32 dB mean /
+  −13 dB peak (previously −60…−70 dB).
+* JST speaker works from the codec `LINE/LEFT_LOP` output. Calibrated to
+  `PCM 115 / Line DAC 105 / Line 7 (unmuted)`; higher settings clipped, lower
+  settings were barely audible. Stored with `alsactl store`; survived reboot.
+* Acoustic loopback proof: played the Dutch TTS through the JST speaker while
+  recording from the HAT mics; Google STT returned
+  “Dit is een test van de kartonnen madame”.
+* PipeWire defaults now point at the HAT sink **and** source; `pw-play` and
+  `arecord -D default` both work and survived a reboot.
+* Arcade button and LED are disconnected because the HAT covers the header.
+  The HAT’s own button is GPIO17 (idle high); there is no GPIO LED. `hw_check.py`
+  now defaults to the HAT devices/button and no LED, with env overrides.
+* The kernel still logs a transient `bcm2835-i2s ... I2S SYNC error!` at stream
+  start; audio works. Watch for glitches.
+* Next: confirm the HAT button, decide how to restore a console button/LED,
+  then implement M3 (Groq Whisper STT, Google TTS, `/v1/turn`).

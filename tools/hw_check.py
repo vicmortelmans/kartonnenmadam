@@ -1,30 +1,32 @@
 #!/usr/bin/env python3
 """Kartonnen Madam hardware self-test (runs ON the Raspberry Pi).
 
-Exercises the console button (GPIO27, active low), the button LED (GPIO17),
-microphone capture and speaker playback.
+Exercises the button, optional button LED, microphone capture and speaker
+playback.
 
-Audio defaults (2026-12-01 wiring):
-  * microphone: USB adapter, ALSA card "Device"
-  * speaker:    USB adapter output (ALSA card "Device")
-  * backend:    ALSA direct (aplay/arecord).  PipeWire's pw-play hangs on this
-                full-speed USB adapter with PipeWire 1.2.7, so it is opt-in.
+Current hardware defaults (2026-12-03):
+  * board:    ReSpeaker 2-Mics Pi HAT V2.0, card "seeed2micvoicec"
+  * speaker:  HAT JST amplifier (fed from LINE/LEFT_LOP)
+  * button:   HAT user button on GPIO17 (the arcade button is disconnected)
+  * LED:      none (set KM_LED_PIN=17 for the old AIY button LED)
+  * backend:  ALSA direct (aplay/arecord)
 
 Override with environment variables:
   KM_BACKEND=alsa|pipewire   (default alsa)
-  KM_MIC_DEVICE=plughw:CARD=Device
-  KM_OUT_DEVICE=plughw:CARD=Device       (use plughw:CARD=Headphones for the Pi jack)
-  KM_SINK=<pipewire sink name/id>        (pipewire backend only)
+  KM_MIC_DEVICE=plughw:CARD=seeed2micvoicec
+  KM_OUT_DEVICE=plughw:CARD=seeed2micvoicec
+  KM_MIC_CHANNELS=2
+  KM_BUTTON_PIN=17           (27 for the old AIY arcade button)
+  KM_LED_PIN=17              (unset for the HAT)
+  KM_SINK=<pipewire sink name/id>  (pipewire backend only)
 
 Examples
 --------
   ./hw_check.py pins
-  ./hw_check.py led --blinks 5
-  ./hw_check.py button --seconds 15        # press the button while it runs
-  ./hw_check.py loop                        # hold button, speak, release, hear it back
-  ./hw_check.py record --seconds 5
+  ./hw_check.py button --seconds 15        # press the HAT button while it runs
+  ./hw_check.py record --seconds 5         # mics + level report
   ./hw_check.py play --freq 440 --seconds 1 --volume 0.3
-  ./hw_check.py cable-loop --seconds 5      # needs a 3.5 mm male-male cable
+  ./hw_check.py loop                       # hold button, speak, release, hear it
   ./hw_check.py all
 """
 import argparse
@@ -36,11 +38,16 @@ import sys
 import tempfile
 import time
 
-LED_PIN = 17
-BUTTON_PIN = 27
+LED_PIN = os.environ.get("KM_LED_PIN")
+BUTTON_PIN = int(os.environ.get("KM_BUTTON_PIN", "17"))
 BACKEND = os.environ.get("KM_BACKEND", "alsa").lower()
-MIC_DEVICE = os.environ.get("KM_MIC_DEVICE", "plughw:CARD=Device")
-OUT_DEVICE = os.environ.get("KM_OUT_DEVICE", "plughw:CARD=Device")
+MIC_DEVICE = os.environ.get(
+    "KM_MIC_DEVICE", "plughw:CARD=seeed2micvoicec"
+)
+OUT_DEVICE = os.environ.get(
+    "KM_OUT_DEVICE", "plughw:CARD=seeed2micvoicec"
+)
+MIC_CHANNELS = int(os.environ.get("KM_MIC_CHANNELS", "2"))
 SINK_NAME = os.environ.get("KM_SINK")
 
 
@@ -54,20 +61,26 @@ def _gpio():
 
 def cmd_pins(_args):
     GPIO = _gpio()
-    GPIO.setup(LED_PIN, GPIO.OUT)
     GPIO.setup(BUTTON_PIN, GPIO.IN, pull_up_down=GPIO.PUD_UP)
-    print(f"LED    GPIO{LED_PIN} = {GPIO.input(LED_PIN)} (output)")
     print(f"BUTTON GPIO{BUTTON_PIN} = {GPIO.input(BUTTON_PIN)} (input, 1 = released)")
+    if LED_PIN:
+        GPIO.setup(int(LED_PIN), GPIO.OUT)
+        print(f"LED    GPIO{LED_PIN} = {GPIO.input(int(LED_PIN))} (output)")
+        subprocess.run(["pinctrl", "get", str(LED_PIN)])
+    else:
+        print("LED    not configured (set KM_LED_PIN for the AIY button LED)")
     print("raw pinctrl:")
-    subprocess.run(["pinctrl", "get", str(LED_PIN)])
     subprocess.run(["pinctrl", "get", str(BUTTON_PIN)])
     GPIO.cleanup()
 
 
 def cmd_led(args):
+    if not LED_PIN:
+        print("No LED configured; set KM_LED_PIN (the HAT has no GPIO LED).")
+        return 1
     GPIO = _gpio()
-    GPIO.setup(LED_PIN, GPIO.OUT)
-    pwm = GPIO.PWM(LED_PIN, 100)
+    GPIO.setup(int(LED_PIN), GPIO.OUT)
+    pwm = GPIO.PWM(int(LED_PIN), 100)
     pwm.start(0)
     try:
         for i in range(args.blinks):
@@ -83,7 +96,8 @@ def cmd_led(args):
     finally:
         pwm.ChangeDutyCycle(0)
         pwm.stop()
-        GPIO.cleanup(LED_PIN)
+        GPIO.cleanup(int(LED_PIN))
+    return 0
 
 
 def cmd_button(args):
@@ -110,7 +124,8 @@ def cmd_button(args):
 def cmd_loop(args):
     """Push-to-talk loop: hold the button, speak, release, hear it back."""
     GPIO = _gpio()
-    GPIO.setup(LED_PIN, GPIO.OUT, initial=GPIO.LOW)
+    if LED_PIN:
+        GPIO.setup(int(LED_PIN), GPIO.OUT, initial=GPIO.LOW)
     GPIO.setup(BUTTON_PIN, GPIO.IN, pull_up_down=GPIO.PUD_UP)
     print("Hold the button, speak, release. Ctrl-C to stop.")
     try:
@@ -119,9 +134,11 @@ def cmd_loop(args):
                 time.sleep(0.01)
             path = f"/tmp/km_loop_{int(time.time())}.wav"
             print("recording … (release when done)")
-            GPIO.output(LED_PIN, 1)
+            if LED_PIN:
+                GPIO.output(int(LED_PIN), 1)
             rec = subprocess.Popen(
-                ["arecord", "-q", "-D", MIC_DEVICE, "-c", "1", "-r", "48000",
+                ["arecord", "-q", "-D", MIC_DEVICE,
+                 "-c", str(MIC_CHANNELS), "-r", "48000",
                  "-f", "S16_LE", path]
             )
             while not GPIO.input(BUTTON_PIN):
@@ -132,7 +149,8 @@ def cmd_loop(args):
                 rec.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 rec.kill()
-            GPIO.output(LED_PIN, 0)
+            if LED_PIN:
+                GPIO.output(int(LED_PIN), 0)
             print(f"recorded {path}")
             _volumedetect(path)
             print("playing back …")
@@ -163,8 +181,8 @@ def cmd_record(args):
     print("  speak now (normal volume, ~20 cm from the mic) …", flush=True)
     try:
         subprocess.run(
-            ["arecord", "-D", MIC_DEVICE, "-c", "1", "-r", "48000",
-             "-f", "S16_LE", "-d", str(seconds), path],
+            ["arecord", "-D", MIC_DEVICE, "-c", str(MIC_CHANNELS),
+             "-r", "48000", "-f", "S16_LE", "-d", str(seconds), path],
             check=True,
         )
     except subprocess.CalledProcessError as exc:
@@ -266,7 +284,8 @@ def cmd_cable_loop(args):
 
 def cmd_all(args):
     cmd_pins(args)
-    cmd_led(argparse.Namespace(blinks=3, on=0.4, off=0.4, brightness=80, hold=0))
+    if LED_PIN:
+        cmd_led(argparse.Namespace(blinks=3, on=0.4, off=0.4, brightness=80, hold=0))
     cmd_record(argparse.Namespace(seconds=4, path=None))
     cmd_play(argparse.Namespace(seconds=1.0, freq=440, volume=0.15, path=None))
     cmd_button(argparse.Namespace(seconds=10))
