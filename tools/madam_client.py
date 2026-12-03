@@ -30,6 +30,31 @@ from urllib.parse import unquote
 
 import requests
 
+
+def _load_env_file() -> None:
+    """Load the Pi client env file without overriding shell variables."""
+    path = Path(
+        os.environ.get("MADAM_ENV_FILE", "/home/vic/km/madam.env")
+    )
+    if not path.is_file():
+        return
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+_load_env_file()
+
 DEFAULT_BASE_URL = "http://192.168.68.131:8787"
 DEFAULT_MIC = "plughw:CARD=seeed2micvoicec"
 DEFAULT_OUT = "plughw:CARD=seeed2micvoicec"

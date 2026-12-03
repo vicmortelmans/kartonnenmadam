@@ -1,12 +1,15 @@
-# Agent architecture (M0–M5)
+# Agent architecture (M0–M6)
 
-Status 2026-12-03: **M0–M5 implemented** in `agent/` and on the Pi.  The agent
+Status 2026-12-03: **M0–M6 implemented** in `agent/` and on the Pi.  The agent
 runs on the LAN host `vicstp` at `http://192.168.68.131:8787`; the Pi has a
 push-to-talk client.  Groq interprets free-form text via validated tools; the
 deterministic engine owns legality and scores.  M3 adds Groq Whisper STT,
 Google Chirp3-HD Dutch TTS, a disk-backed TTS cache and `POST /v1/turn` (WAV
 in → WAV out).  M4 adds local WeSpeaker speaker enrollment/identification with
-explicit consent and deletion.  M5 adds the Pi push-to-talk client.
+explicit consent and deletion.  M5 adds the Pi push-to-talk client.  M6 covers
+LAN hardening: rotated token, LAN-only port binding, backup schedule, and
+host-hardening scripts (UFW/sleep need host sudo; static DHCP reservations
+need the router).
 
 ## Hosts
 
@@ -169,9 +172,19 @@ curl http://192.168.68.131:8787/v1/health
 ```
 
 * Docker `restart: unless-stopped`; SQLite bind mount `agent/data/`.
-* Bind/firewall the port to the LAN; do not expose it to the internet.
-* Give `vicstp` a static DHCP lease and disable suspend/sleep.
-* Nightly backup: `sqlite3 data/madam.db ".backup 'backups/madam-$(date +%F).db'"`.
+* Port bound to **192.168.68.131:8787**, not all interfaces.
+* Rotate `MADAM_DEVICE_TOKEN` in `agent/.env` (mode 600); the Pi keeps it in
+  `/home/vic/km/madam.env` (mode 600), loaded by `madam_client.py`.
+* Run `tools/harden_host.sh` with sudo to enable UFW (allow SSH and 8787 only
+  from `192.168.68.0/24`) and mask sleep targets.  UFW was installed but
+  disabled on 2026-12-03; the LAN-only port binding is the current restriction.
+* Static DHCP reservations are required for both ends:
+  * Pi `wlan0` `b8:27:eb:b0:67:12` → `192.168.68.158`
+  * agent host `wlp4s0` `10:63:c8:d9:1a:b7` → `192.168.68.131`
+* Backups: `tools/backup_agent.py` uses SQLite's online backup API, verifies
+  `PRAGMA integrity_check`, and prunes files older than 30 days.  A user cron
+  runs it daily at 04:30 into `agent/data/backups/`.
+* Do not expose 8787 to the internet; VPS deployment adds Caddy TLS.
 
 Later (VPS): same image/Compose; Caddy TLS; copy `data/` + `.env`; change
 `MADAM_BASE` on the Pi.  No code changes.
@@ -205,6 +218,8 @@ At hobby scale the cloud bill is cents; hosting dominates.
   (`tools/madam_client.py`).  HAT-button push-to-talk, saved game, `/v1/turn`,
   WAV playback, text/file test modes, optional M4 speaker ID.  Local command
   grammar remains a later refinement.
-* **M6** — LAN production (change token, firewall, static lease, backups,
-  monitoring).
+* **M6** — LAN production: token rotated, port bound to `192.168.68.131`,
+  Pi env file mode 600, daily SQLite backup cron, host-hardening script:
+  **mostly done** (2026-12-03).  Host UFW/sleep changes still need sudo; static
+  DHCP reservations still need the router.
 * **M7** — VPS migration (TLS, data copy, DNS).

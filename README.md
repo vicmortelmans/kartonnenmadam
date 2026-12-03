@@ -24,7 +24,7 @@ still disconnected because the HAT covers the 40-pin header.
 | Power | new **5.1 V/2.5 A** supply; `throttled=0x0`, 45–46 °C under playback |
 | Audio routing | PipeWire default sink **and** source both point at the HAT |
 | Old software | `aiychatgpt` user service stopped + disabled; files kept |
-| Agent | **M0–M5 live** on `vicstp` `http://192.168.68.131:8787`; Groq `gpt-oss-20b` (quality 120b), deterministic word game, SQLite, Docker, Whisper STT + Google Chirp3 TTS + `/v1/turn`, local speaker ID, Pi PTT client |
+| Agent | **M0–M6 live** on `vicstp` `http://192.168.68.131:8787`; Groq `gpt-oss-20b` (quality 120b), deterministic word game, SQLite, Docker, Whisper STT + Google Chirp3 TTS + `/v1/turn`, local speaker ID, Pi PTT client, rotated token/backups |
 
 ## Quick start
 
@@ -76,7 +76,7 @@ with `arecord` while GPIO17 is held, calls `/v1/turn`, prints the transcript
 and reply, and plays the returned WAV. There is no GPIO LED in the current HAT
 build; the HAT’s APA102s are not enabled yet.
 
-## Agent (M0–M5) — live on the LAN
+## Agent (M0–M6) — live on the LAN
 
 A text **and voice** agent is running on this workstation as a Docker
 container:
@@ -87,8 +87,8 @@ cd agent && docker compose ps
 ```
 
 * Host: `vicstp` `192.168.68.131:8787`; SQLite in `agent/data/madam.db`.
-* Auth: `Authorization: Bearer <MADAM_DEVICE_TOKEN>`; the dev token is in
-  `agent/.env` (mode 600). Change it before exposing anything beyond the LAN.
+* Auth: `Authorization: Bearer <MADAM_DEVICE_TOKEN>`; the rotated token is in
+  `agent/.env` (mode 600) and `/home/vic/km/madam.env` on the Pi (mode 600).
 * Game: last-letter word game, subject `dieren`/`fruit`/`landen`/`beroepen`.
 * LLM: Groq `openai/gpt-oss-20b` (quality switch `gpt-oss-120b`) interprets
   free-form text via validated tools; the engine owns scores; narration has a
@@ -106,8 +106,8 @@ cd agent && docker compose ps
 * Tests: `cd agent && .venv/bin/python -m pytest` **36 passing**.
 * Pi client: `tools/madam_client.py` deployed at `/home/vic/km/madam_client.py`;
   push-to-talk, `/v1/turn`, WAV playback, saved game, optional speaker ID.
-* Next: confirm the HAT-button loop, then M6 LAN production (change token,
-  firewall, lease, backups).
+* Next: host UFW/sleep hardening with sudo, static DHCP reservations on the
+  router, and confirm the HAT-button loop; then M7 VPS migration.
 
 ## Layout
 
@@ -123,6 +123,8 @@ docs/word-game.md              last-letter word game rules and API
 tools/pi.py               run a command on the Pi over SSH (paramiko)
 tools/hw_check.py         hardware self-test, runs on the Pi (HAT defaults)
 tools/madam_client.py     M5 push-to-talk client, runs on the Pi
+tools/backup_agent.py     SQLite backup + integrity check + 30-day prune
+tools/harden_host.sh      UFW LAN-only rules + mask sleep targets (sudo)
 tools/respeaker-2mic-v2_0-overlay.dts   HAT overlay with codec supply links
 agent/                    FastAPI agent + SQLite + tests + Docker (M0–M3)
 examples/voicekit.toml    proposed config for the future voicekit app
@@ -167,6 +169,7 @@ examples/madam-client.env.example   Pi client defaults
    confirmed (it already sounds comfortable and clear).
 4. M3/M4 are done (STT/TTS/`/v1/turn`/cache and WeSpeaker
    enroll/identify/consent/delete). M5 is deployed; the remaining physical
-   check is the HAT-button loop. Next is M6 LAN production.
+   check is the HAT-button loop. M6 hardening is in progress; UFW/sleep and
+   router-side static leases remain.
 
 Everything else can be prepared remotely.

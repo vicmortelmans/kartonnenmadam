@@ -1,4 +1,4 @@
-# Kartonnen Madam agent — M0–M4
+# Kartonnen Madam agent — M0–M6
 
 Agent service with a deterministic **last-letter word game**, a Groq
 natural-language front end, a voice turn endpoint (Groq Whisper STT +
@@ -23,7 +23,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements-dev.txt
 pytest
-MADAM_DB_PATH=/tmp/madam.db MADAM_DEVICE_TOKEN=dev-token \
+MADAM_DB_PATH=/tmp/madam.db MADAM_DEVICE_TOKEN=change-me \
   uvicorn app.main:app --host 127.0.0.1 --port 8787
 ```
 
@@ -48,7 +48,7 @@ to `192.168.68.0/24`.
 ## API examples
 
 ```bash
-TOKEN=dev-token
+TOKEN=$(grep '^MADAM_DEVICE_TOKEN=' .env | cut -d= -f2-)
 curl -s http://127.0.0.1:8787/v1/health
 
 curl -s -X POST http://127.0.0.1:8787/v1/games \
@@ -179,5 +179,6 @@ setup/testing.  A full HAT-button loop is the remaining physical check.
 
 ## Next milestones
 
-* M6: LAN production (change the dev token, firewall, static lease, backups).
+* M6: LAN hardening (rotated token, LAN-only bind, backups done; UFW/sleep
+  need host sudo, static leases need the router).
 * M7: VPS migration.
