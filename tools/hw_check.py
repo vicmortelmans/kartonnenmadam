@@ -153,8 +153,16 @@ def cmd_loop(args):
                 GPIO.output(int(LED_PIN), 0)
             print(f"recorded {path}")
             _volumedetect(path)
+            normalized = path.replace(".wav", "_norm.wav")
+            subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                 "-i", path, "-af", "volume=2.0,alimiter=limit=0.8",
+                 "-ar", "48000", normalized],
+                check=False,
+            )
+            playback = normalized if os.path.exists(normalized) else path
             print("playing back …")
-            _play(path)
+            _play(playback)
             if args.once:
                 break
     except KeyboardInterrupt:
@@ -197,6 +205,7 @@ def _ffmpeg_tone(freq, seconds, path):
     subprocess.run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
          "-f", "lavfi", "-i", f"sine=frequency={freq}:duration={seconds}",
+         "-af", "volume=4.0",  # sine defaults to -18 dBFS; make it about -6 dBFS
          "-ar", "48000", "-ac", "2", path],
         check=True,
     )

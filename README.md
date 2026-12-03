@@ -18,7 +18,7 @@ still disconnected because the HAT covers the 40-pin header.
 | Network | Wi-Fi via the built-in `brcmfmac`, `google.local`, SSH key auth |
 | Audio HAT | **ReSpeaker 2-Mics Pi HAT V2.0**, direct on the 40-pin header |
 | Microphone | HAT mics, card `seeed2micvoicec`; capture works, acoustic loopback transcribed |
-| Speaker | HAT JST amplifier → AIY speaker; `PCM 115 / Line DAC 105 / Line 7` |
+| Speaker | HAT JST amplifier → AIY speaker; `PCM 127 / Line DAC 105 / Line 7` |
 | Button | HAT user button **GPIO17**, input, idle high; arcade button disconnected |
 | LED | none on GPIO; HAT APA102 LEDs on SPI not enabled yet |
 | Power | new **5.1 V/2.5 A** supply; `throttled=0x0`, 45–46 °C under playback |
@@ -105,7 +105,7 @@ examples/voicekit.toml    proposed config for the future voicekit app
   is left alone.
 * **HAT audio works:** card `seeed2micvoicec`; 2-channel capture; JST speaker
   on the `LINE` output. Comfortable persisted settings are
-  `PCM 115 / Line DAC 105 / Line 7 (unmuted)`.
+  `PCM 127 / Line DAC 105 / Line 7 (unmuted)`; capture PGA is 22 dB.
 * **End-to-end proof:** an acoustic loopback (TTS through the JST speaker,
   recorded by the HAT mics) transcribed via Google STT as
   “Dit is een test van de kartonnen madame”.

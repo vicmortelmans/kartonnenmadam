@@ -57,14 +57,21 @@ headphone output. The comfortable, persisted settings are:
 
 | Control | Value |
 |---|---|
-| `PCM` | 115 (−6.0 dB) |
+| `PCM` | 127 (0 dB; PipeWire may raise it from the stored value) |
 | `Line DAC` | 105 (−6.5 dB) |
 | `Line` | 7 (+7.0 dB), **unmuted** |
+| `PGA` (capture) | 44 (22 dB), AGC off |
 
-Stored with `sudo alsactl store`; they survived a reboot. Higher settings
+Stored with `sudo alsactl store`; they survived a reboot. Higher analog settings
 (PCM 120 / Line DAC 118 / Line 9) clipped and distorted; much lower settings
 were barely audible. The JST connection is a provisional 2-wire connection to
 the AIY speaker and is confirmed working.
+
+**The “silent playback” false alarm:** `hw_check.py` used to generate its
+440 Hz test tone at only **−21 dBFS**, so even `--volume 1` sounded quiet. The
+tone is now generated at about **−9 dBFS**. The Dutch TTS was already
+full-scale (−5.2 dBFS peak) and is comfortable at the settings above. `loop`
+playback now adds +6 dB with a limiter so normal speech is audible.
 
 ### Capture and default routing
 

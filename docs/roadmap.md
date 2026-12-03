@@ -57,9 +57,9 @@ Rules for new code:
 * Address devices **by name**, never by card number.
 * The 2024 `/etc/asound.conf` (both defaults → card 1) is **gone** (backup at
   `/etc/asound.conf.2024.bak`). ALSA’s default now goes through PipeWire.
-* The HAT mixer is set to `PCM 115 / Line DAC 105 / Line 7 (unmuted)` and
+* The HAT mixer is set to `PCM 127 / Line DAC 105 / Line 7 (unmuted)` and
   stored with `alsactl store`; these survived a reboot. Higher values clipped
-  the JST amp, lower values were barely audible.
+  the JST amp, lower values were barely audible. Capture PGA is 22 dB.
 * Do **not** use the old ribbon cable between Pi and HAT: it made the codec
   disappear from I2C. Mount the HAT directly or use a known-good pass-through.
 * The HAT’s own button is GPIO17; the arcade button/LED are disconnected. Keep

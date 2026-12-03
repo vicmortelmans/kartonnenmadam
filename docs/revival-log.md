@@ -225,8 +225,14 @@ free latency-wise; a VPS is optional for a first version).
   Capture works on 2 channels. A quiet-room take measured about −32 dB mean /
   −13 dB peak (previously −60…−70 dB).
 * JST speaker works from the codec `LINE/LEFT_LOP` output. Calibrated to
-  `PCM 115 / Line DAC 105 / Line 7 (unmuted)`; higher settings clipped, lower
-  settings were barely audible. Stored with `alsactl store`; survived reboot.
+  `PCM 127 / Line DAC 105 / Line 7 (unmuted)`; higher analog settings clipped,
+  lower settings were barely audible. Stored with `alsactl store`; survived
+  reboot. Capture PGA was raised from 16 to 22 dB (AGC off), bringing live
+  speech peaks from about −13 to −6 dB.
+* The first “very silent playback” report was a test-tool artefact: the built-in
+  440 Hz tone was generated at only −21 dBFS, so `--volume 1` was still quiet.
+  The tone now sits around −9 dBFS; the full-scale Dutch TTS is comfortable.
+  `loop` playback adds +6 dB with a limiter.
 * Acoustic loopback proof: played the Dutch TTS through the JST speaker while
   recording from the HAT mics; Google STT returned
   “Dit is een test van de kartonnen madame”.
