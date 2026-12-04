@@ -171,11 +171,12 @@ curl -sS -X DELETE -H "Authorization: Bearer $TOKEN" \
 ## M5: Pi push-to-talk client
 
 `tools/madam_client.py` is deployed on the Pi at
-`/home/vic/km/madam_client.py`.  It holds `arecord` while HAT GPIO17 is
-pressed, calls `/v1/turn`, prints the transcript/reply, and plays the returned
-WAV.  It remembers the game under `~/.local/state/madam/game.json`; use
-`--new-game`, `--file`, `--record-seconds`, `--text`, or `--identify` for
-setup/testing.  A full HAT-button loop is the remaining physical check.
+`/home/vic/km/madam_client.py`.  It holds `arecord` while the arcade button on
+**GPIO27** is pressed, lights the LED on **GPIO22** while recording/playing,
+calls `/v1/turn`, prints the transcript/reply, and plays the returned WAV.
+Do not use GPIO26 (HAT AUD_RST) or GPIO17 (HAT button) for the LED.  It
+remembers the game under `~/.local/state/madam/game.json`; use `--new-game`,
+`--file`, `--record-seconds`, `--text`, or `--identify` for setup/testing.
 
 ## Next milestones
 

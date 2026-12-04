@@ -110,24 +110,32 @@ arecord -D plughw:CARD=seeed2micvoicec -c 2 -r 48000 -f S16_LE …
 
 ### Button and LED
 
-The arcade button and its LED are **disconnected**: the HAT’s 40-pin socket
-covers the whole header. The HAT has its own user button on **GPIO17** (input,
-idle high, press = low). There is no GPIO status LED on the HAT; its three
-APA102 LEDs are on SPI and are not enabled yet.
+The arcade button is now wired to **GPIO27** (physical pin 13, active low) and
+tested: 10 press/release transitions were observed.  The arcade LED is being
+moved to **GPIO22** (physical pin 15); its client env is
+`MADAM_BUTTON_PIN=27`, `MADAM_LED_PIN=22`.
 
-`hw_check.py` therefore defaults to button GPIO17 and **no LED**:
+**Do not use GPIO26 for the arcade LED.**  On the ReSpeaker V2.0 schematic,
+GPIO26 is `AUD_RST` for the TLV320AIC3104 codec.  A LED/resistor to ground on
+that pin pulls the codec reset line low and contends with the HAT’s reset
+circuit.  After moving the LED to GPIO22, GPIO26 still read low on this board,
+but capture and playback work; leave 26 alone and check audio after any change.
+
+GPIO17 belongs to the HAT’s own user button.  It can be used as an input in
+parallel with an arcade switch, but never as an LED output.  Avoid 26, 17, the
+I2C pins 2/3, the I2S pins 18–21, and the SPI LED pins when choosing a LED pin.
+
+`hw_check.py` still defaults to the HAT button; use:
 
 ```bash
-/home/vic/km/hw_check.py pins
-/home/vic/km/hw_check.py button --seconds 15   # press the HAT button
-/home/vic/km/hw_check.py record --seconds 5
-/home/vic/km/hw_check.py play --path /home/vic/km/tts_test.wav --volume 0.8
-/home/vic/km/hw_check.py loop                 # hold HAT button, speak, release
+KM_BUTTON_PIN=27 KM_LED_PIN=22 /home/vic/km/hw_check.py pins
+KM_BUTTON_PIN=27 /home/vic/km/hw_check.py button --seconds 15
+KM_LED_PIN=22 /home/vic/km/hw_check.py led --blinks 3
 ```
 
-To use the old arcade button/LED again, fit a 40-pin stacking header or wire
-the arcade switch in parallel with the HAT button and use the HAT’s APA102s (or
-a free GPIO) for status.
+The M5 client also supports `MADAM_BUTTON_PIN`, `MADAM_LED_PIN`, and
+`MADAM_LED_ACTIVE_LOW` in `/home/vic/km/madam.env`; it lights the LED while
+recording and while playing the reply.
 
 ### Power
 

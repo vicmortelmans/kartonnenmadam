@@ -214,10 +214,10 @@ At hobby scale the cloud bill is cents; hosting dominates.
   and deletion: **done** (2026-12-03). Live model: 256-D embeddings, threshold
   0.80; same synthetic voice 1.00, different 0.699. Live HTTP enroll/identify/
   delete confirmed.
-* **M5** — Pi client for the ReSpeaker V2: **deployed**
-  (`tools/madam_client.py`).  HAT-button push-to-talk, saved game, `/v1/turn`,
-  WAV playback, text/file test modes, optional M4 speaker ID.  Local command
-  grammar remains a later refinement.
+* **M5** — Pi client for the ReSpeaker V2: **deployed and physically tested**
+  (`tools/madam_client.py`).  Arcade button GPIO27, LED GPIO22 (never GPIO26 /
+  HAT `AUD_RST`), saved game, `/v1/turn`, WAV playback, text/file test modes,
+  optional M4 speaker ID.  Local command grammar remains a later refinement.
 * **M6** — LAN production: token rotated, port bound to `192.168.68.131`,
   Pi env file mode 600, daily SQLite backup cron, host-hardening script:
   **mostly done** (2026-12-03).  Host UFW/sleep changes still need sudo; static

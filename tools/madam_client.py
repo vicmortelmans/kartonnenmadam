@@ -86,6 +86,30 @@ def api_headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _led_on_level(args) -> int:
+    return 0 if args.led_active_low else 1
+
+
+def _led_off_level(args) -> int:
+    return 1 if args.led_active_low else 0
+
+
+def _setup_led(GPIO, args):
+    if args.led_pin:
+        GPIO.setup(args.led_pin, GPIO.OUT)
+        GPIO.output(args.led_pin, _led_off_level(args))
+
+
+def _led_on(GPIO, args):
+    if args.led_pin:
+        GPIO.output(args.led_pin, _led_on_level(args))
+
+
+def _led_off(GPIO, args):
+    if args.led_pin:
+        GPIO.output(args.led_pin, _led_off_level(args))
+
+
 def error_detail(response: requests.Response) -> str:
     try:
         return str(response.json().get("detail", response.text[:300]))
@@ -152,11 +176,13 @@ def record_button(path: str, pin: int, args) -> float | None:
     GPIO.setmode(GPIO.BCM)
     GPIO.setwarnings(False)
     GPIO.setup(pin, GPIO.IN, pull_up_down=GPIO.PUD_UP)
-    print(f"Hold the HAT button (GPIO{pin}), speak, release. Ctrl-C to stop.")
+    _setup_led(GPIO, args)
+    print(f"Hold the arcade button (GPIO{pin}), speak, release. Ctrl-C to stop.")
     try:
         while GPIO.input(pin):
             time.sleep(0.02)
         started = time.monotonic()
+        _led_on(GPIO, args)
         recorder = subprocess.Popen(
             [
                 "arecord", "-q", "-D", args.mic_device,
@@ -172,6 +198,7 @@ def record_button(path: str, pin: int, args) -> float | None:
             recorder.wait(timeout=5)
         except subprocess.TimeoutExpired:
             recorder.kill()
+        _led_off(GPIO, args)
         duration = time.monotonic() - started
         if duration < 0.35:
             print("too short; discarded")
@@ -179,19 +206,33 @@ def record_button(path: str, pin: int, args) -> float | None:
         print(f"recorded {duration:.1f}s")
         return duration
     finally:
-        GPIO.cleanup(pin)
+        _led_off(GPIO, args)
+        GPIO.cleanup([pin, args.led_pin] if args.led_pin else pin)
 
 
 def record_fixed(path: str, seconds: float, args) -> float:
     print(f"Recording {seconds:.1f}s from {args.mic_device} … speak now")
-    subprocess.run(
-        [
-            "arecord", "-q", "-D", args.mic_device,
-            "-c", "2", "-r", "48000", "-f", "S16_LE", "-t", "wav",
-            "-d", str(seconds), path,
-        ],
-        check=True,
-    )
+    GPIO = None
+    if args.led_pin:
+        import RPi.GPIO as GPIO  # noqa: N813
+
+        GPIO.setmode(GPIO.BCM)
+        GPIO.setwarnings(False)
+        _setup_led(GPIO, args)
+        _led_on(GPIO, args)
+    try:
+        subprocess.run(
+            [
+                "arecord", "-q", "-D", args.mic_device,
+                "-c", "2", "-r", "48000", "-f", "S16_LE", "-t", "wav",
+                "-d", str(seconds), path,
+            ],
+            check=True,
+        )
+    finally:
+        if GPIO is not None:
+            _led_off(GPIO, args)
+            GPIO.cleanup(args.led_pin)
     return seconds
 
 
@@ -227,10 +268,23 @@ def identify_speaker(base_url: str, token: str, path: str) -> str | None:
 def play_wav(path: str, args) -> None:
     if args.no_play:
         return
-    subprocess.run(
-        ["aplay", "-q", "-D", args.out_device, path],
-        check=False,
-    )
+    GPIO = None
+    if args.led_pin:
+        import RPi.GPIO as GPIO  # noqa: N813
+
+        GPIO.setmode(GPIO.BCM)
+        GPIO.setwarnings(False)
+        _setup_led(GPIO, args)
+        _led_on(GPIO, args)
+    try:
+        subprocess.run(
+            ["aplay", "-q", "-D", args.out_device, path],
+            check=False,
+        )
+    finally:
+        if GPIO is not None:
+            _led_off(GPIO, args)
+            GPIO.cleanup(args.led_pin)
 
 
 def turn(
@@ -319,6 +373,17 @@ def main() -> int:
         "--button-pin",
         type=int,
         default=int(env("MADAM_BUTTON_PIN", str(DEFAULT_BUTTON_PIN))),
+    )
+    parser.add_argument(
+        "--led-pin",
+        type=int,
+        default=int(env("MADAM_LED_PIN", "0")),
+    )
+    parser.add_argument(
+        "--led-active-low",
+        action="store_true",
+        default=env("MADAM_LED_ACTIVE_LOW", "0").lower()
+        in {"1", "true", "yes", "on"},
     )
     parser.add_argument("--file", help="upload this WAV once instead of recording")
     parser.add_argument(

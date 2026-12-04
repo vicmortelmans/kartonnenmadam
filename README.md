@@ -6,8 +6,8 @@ remote LLM/agent.
 
 Last session: **2026-12-03**. The ReSpeaker 2-Mics Pi HAT V2.0 is now the
 audio path: HAT mics and JST speaker are working, the old USB adapter is out,
-and the new 5.1 V/2.5 A supply reads `throttled=0x0`. The arcade button/LED are
-still disconnected because the HAT covers the 40-pin header.
+and the new 5.1 V/2.5 A supply reads `throttled=0x0`. The arcade button is on
+GPIO27 and its LED on GPIO22; both are physically tested.
 
 ## TL;DR
 
@@ -19,8 +19,8 @@ still disconnected because the HAT covers the 40-pin header.
 | Audio HAT | **ReSpeaker 2-Mics Pi HAT V2.0**, direct on the 40-pin header |
 | Microphone | HAT mics, card `seeed2micvoicec`; capture works, acoustic loopback transcribed |
 | Speaker | HAT JST amplifier → AIY speaker; `PCM 127 / Line DAC 105 / Line 7` |
-| Button | HAT user button **GPIO17**, input, idle high; arcade button disconnected |
-| LED | none on GPIO; HAT APA102 LEDs on SPI not enabled yet |
+| Button | Arcade **GPIO27**, active low; HAT button GPIO17 also present |
+| LED | Arcade **GPIO22**; GPIO26 is HAT `AUD_RST` and must not be used |
 | Power | new **5.1 V/2.5 A** supply; `throttled=0x0`, 45–46 °C under playback |
 | Audio routing | PipeWire default sink **and** source both point at the HAT |
 | Old software | `aiychatgpt` user service stopped + disabled; files kept |
@@ -41,11 +41,12 @@ Hardware self-test lives on the Pi at `/home/vic/km/hw_check.py`
 
 ```bash
 ssh vic@google.local
-/home/vic/km/hw_check.py pins            # HAT button GPIO17; no GPIO LED
-/home/vic/km/hw_check.py button --seconds 15   # press the HAT button while it watches
+KM_BUTTON_PIN=27 KM_LED_PIN=22 /home/vic/km/hw_check.py pins
+KM_BUTTON_PIN=27 /home/vic/km/hw_check.py button --seconds 15
+KM_LED_PIN=22 /home/vic/km/hw_check.py led --blinks 3
 /home/vic/km/hw_check.py record --seconds 5    # HAT mics + level report
 /home/vic/km/hw_check.py play --path /home/vic/km/tts_test.wav --volume 0.8
-/home/vic/km/hw_check.py loop            # hold HAT button, speak, release, hear it back
+KM_BUTTON_PIN=27 /home/vic/km/hw_check.py loop
 /home/vic/km/hw_check.py all             # everything in sequence
 ```
 
@@ -63,8 +64,9 @@ The push-to-talk client lives at `/home/vic/km/madam_client.py` (source:
 export MADAM_BASE_URL=http://192.168.68.131:8787
 export MADAM_DEVICE_TOKEN=...
 /home/vic/km/madam_client.py --new-game --players Vic
-/home/vic/km/madam_client.py                 # hold HAT button, speak, release
-/home/vic/km/madam_client.py --once          # one turn
+/home/vic/km/madam_client.py                 # hold arcade button GPIO27, speak
+WAV playback lights the arcade LED on GPIO22; the LED is also on while recording.
+/home/vic/km/madam_client.py --once
 /home/vic/km/madam_client.py --file /tmp/status.wav   # test without the button
 /home/vic/km/madam_client.py --record-seconds 3       # fixed test recording
 /home/vic/km/madam_client.py --text status            # text-only agent call
@@ -72,9 +74,10 @@ export MADAM_DEVICE_TOKEN=...
 ```
 
 The client remembers the game in `~/.local/state/madam/game.json`, records
-with `arecord` while GPIO17 is held, calls `/v1/turn`, prints the transcript
-and reply, and plays the returned WAV. There is no GPIO LED in the current HAT
-build; the HAT’s APA102s are not enabled yet.
+with `arecord` while **GPIO27** is held, calls `/v1/turn`, prints the transcript
+and reply, and plays the returned WAV. The LED on **GPIO22** is lit while
+recording and playing. Do not use GPIO26 (HAT AUD_RST) or GPIO17 (HAT button)
+for the LED.
 
 ## Agent (M0–M6) — live on the LAN
 
@@ -150,9 +153,11 @@ examples/madam-client.env.example   Pi client defaults
   “Dit is een test van de kartonnen madame”.
 * PipeWire default sink **and** source now point at the HAT; `pw-play` and
   `arecord -D default` both work. Mixer and default nodes survived a reboot.
-* The arcade button/LED are disconnected because the HAT covers the header;
-  the HAT’s own button on GPIO17 is available, but no GPIO LED is. The HAT’s
-  APA102 LEDs are on SPI and not enabled.
+* The arcade button is wired to **GPIO27** (tested: 10 press/release events)
+  and its LED to **GPIO22** (tested: 3 blinks; the client drives it while
+  recording and playing). GPIO26 is the HAT codec `AUD_RST`; never use it for
+  the LED. GPIO17 is the HAT button and can be an input, never an LED output.
+  A stacking header/breakout is used to reach the arcade pins.
 * `aiychatgpt.service` remains stopped and disabled; its files/venv are kept.
 * Cloud credentials: the **OpenAI key is revoked** (HTTP 401); the Google
   service account still works for STT/TTS `nl-BE`. Keep `cloud_speech.json`
@@ -160,16 +165,15 @@ examples/madam-client.env.example   Pi client defaults
 
 ## Needs Vic (next steps)
 
-1. Run `/home/vic/km/hw_check.py button --seconds 15` and press the HAT
-   button a few times; then try `loop` (hold button, speak, release).
-2. Decide how to restore the arcade button/LED: a 40-pin stacking header, the
-   HAT button pads, or the APA102 LEDs. The current build is audio-only for
-   the console input.
-3. Make the JST speaker connection permanent once the provisional wiring is
+1. The arcade button (GPIO27) and LED (GPIO22) are physically tested; the M5
+   client records, calls `/v1/turn`, and plays the reply. Short Dutch words
+   were misheard by Whisper (“status”→“Teetus”, “aap”→“Op”); tune placement/
+   gain or add an STT prompt if this persists.
+2. Make the JST speaker connection permanent once the provisional wiring is
    confirmed (it already sounds comfortable and clear).
-4. M3/M4 are done (STT/TTS/`/v1/turn`/cache and WeSpeaker
-   enroll/identify/consent/delete). M5 is deployed; the remaining physical
-   check is the HAT-button loop. M6 hardening is in progress; UFW/sleep and
-   router-side static leases remain.
+3. M3/M4/M5 are done. M6 hardening is in progress: token rotated, LAN-only
+   Docker bind, Pi env file and backup cron done; UFW/sleep need host sudo and
+   static DHCP leases need the router.
+4. Host UFW/sleep hardening and router reservations; then M7 VPS migration.
 
 Everything else can be prepared remotely.
