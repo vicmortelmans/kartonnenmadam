@@ -99,6 +99,7 @@ class HealthResponse(BaseModel):
     llm_narrate: bool
     llm_quality: bool
     stt_model: str
+    stt_provider: str
     stt_enabled: bool
     tts_provider: str
     tts_voice: str

@@ -3,7 +3,7 @@
 Status 2026-12-03: **M0–M6 implemented** in `agent/` and on the Pi.  The agent
 runs on the LAN host `vicstp` at `http://192.168.68.131:8787`; the Pi has a
 push-to-talk client.  Groq interprets free-form text via validated tools; the
-deterministic engine owns legality and scores.  M3 adds Groq Whisper STT,
+deterministic engine owns legality and scores.  M3 adds Google Cloud STT with a Groq fallback,
 Google Chirp3-HD Dutch TTS, a disk-backed TTS cache and `POST /v1/turn` (WAV
 in → WAV out).  M4 adds local WeSpeaker speaker enrollment/identification with
 explicit consent and deletion.  M5 adds the Pi push-to-talk client.  M6 covers
@@ -18,7 +18,7 @@ need the router).
 | Audio terminal | Raspberry Pi 3 B + ReSpeaker V2 | same |
 | Agent | `vicstp` 192.168.68.131:8787, Docker | small VPS (Hetzner CX22 class) |
 | LLM | Groq `openai/gpt-oss-20b` (default), `gpt-oss-120b` (quality) | same, provider-agnostic |
-| STT | Groq `whisper-large-v3-turbo` | same / Google fallback |
+| STT | Google Cloud STT `nl-BE` (production) | Groq Whisper fallback |
 | TTS | Google Chirp3-HD `nl-BE` (`...-Achernar`) | Piper fallback |
 | Speaker ID | local sherpa-onnx/WeSpeaker VoxCeleb ResNet34 | same |
 
@@ -74,7 +74,8 @@ curl -sS -D /tmp/madam.headers \
 ```
 
 * Input: 16-bit PCM WAV, mono or stereo, 8–48 kHz, 0.2–30 s (max 15 MB).
-* STT: Groq Whisper (`whisper-large-v3-turbo`), language defaults to `nl`.
+* STT: Google Cloud STT `nl-BE` by default; `STT_PROVIDER=groq` selects
+  Whisper (`whisper-large-v3`), which strips the language to `nl`.
 * Agent: deterministic game semantics; the existing LLM path is used for
   free-form text.
 * TTS: Google Chirp3-HD `nl-BE`, `LINEAR16` 24 kHz, cached by text+voice hash
@@ -195,7 +196,7 @@ Later (VPS): same image/Compose; Caddy TLS; copy `data/` + `.env`; change
 |---|---|---|
 | Hosting | €0 (vicstp) | ~€6–8/month |
 | LLM (Groq) | free tier / ~€0.1–0.5 per 1,000 turns paid | same |
-| STT (Groq Whisper) | free 8 h audio/day; $0.04/audio hour paid | same |
+| STT (Google Cloud) | 60 free min/month, then ~$0.024/min | same |
 | TTS (Google Chirp3) | 1M chars/month free | same |
 | Speaker ID | €0 local | €0 |
 
@@ -207,9 +208,9 @@ At hobby scale the cloud bill is cents; hosting dominates.
 * **M2** — Groq 20B/120B LLM interpretation with validated tools and safe
   narration: **done** (2026-12-02).  `/v1/agent` falls back to the deterministic
   parser and engine narration on provider/narration failure.
-* **M3** — Groq Whisper STT, Google Chirp3 TTS, `/v1/turn`, TTS cache:
-  **done** (2026-12-03). Live local verification transcribed Google TTS audio
-  through Groq and returned a Google WAV.
+* **M3** — Google Cloud STT (production), Groq Whisper fallback, Google
+  Chirp3 TTS, `/v1/turn`, TTS cache: **done** (2026-12-03; Google selected
+  2026-12-07 after human short-word tests).
 * **M4** — speaker enrollment/identification (sherpa-onnx/WeSpeaker), consent
   and deletion: **done** (2026-12-03). Live model: 256-D embeddings, threshold
   0.80; same synthetic voice 1.00, different 0.699. Live HTTP enroll/identify/

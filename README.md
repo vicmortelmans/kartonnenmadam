@@ -24,7 +24,7 @@ GPIO27 and its LED on GPIO22; both are physically tested.
 | Power | new **5.1 V/2.5 A** supply; `throttled=0x0`, 45–46 °C under playback |
 | Audio routing | PipeWire default sink **and** source both point at the HAT |
 | Old software | `aiychatgpt` user service stopped + disabled; files kept |
-| Agent | **M0–M6 live** on `vicstp` `http://192.168.68.131:8787`; Groq `gpt-oss-20b` (quality 120b), deterministic word game, SQLite, Docker, Whisper STT + Google Chirp3 TTS + `/v1/turn`, local speaker ID, Pi PTT client, rotated token/backups |
+| Agent | **M0–M6 live** on `vicstp` `http://192.168.68.131:8787`; Groq `gpt-oss-20b` (quality 120b), deterministic word game, SQLite, Docker, Google Cloud STT `nl-BE` + Google Chirp3 TTS + `/v1/turn`, local speaker ID, Pi PTT client, rotated token/backups |
 
 ## Quick start
 
@@ -96,10 +96,11 @@ cd agent && docker compose ps
 * LLM: Groq `openai/gpt-oss-20b` (quality switch `gpt-oss-120b`) interprets
   free-form text via validated tools; the engine owns scores; narration has a
   safety check and falls back to deterministic Dutch.
-* Voice: `POST /v1/turn` takes a WAV, runs Groq Whisper
-  (`whisper-large-v3-turbo`), calls the game agent, and returns Google
-  Chirp3-HD `nl-BE` WAV. Transcript/reply are percent-encoded in
-  `X-Madam-*` headers; WAVs are cached under `agent/data/tts`.
+* Voice: `POST /v1/turn` takes a WAV, runs Google Cloud STT (`nl-BE`), calls
+  the game agent, and returns Google Chirp3 TTS audio. `STT_PROVIDER=groq`
+  switches to Whisper `whisper-large-v3`. Transcript/reply are
+  percent-encoded in `X-Madam-*` headers; WAVs are cached under
+  `agent/data/tts`.
 * Speaker ID: local WeSpeaker VoxCeleb ResNet34 (256-D, model under
   `agent/models`, mounted at `/models`), enroll/identify/list/delete endpoints,
   explicit consent, no raw audio stored, threshold 0.80.
@@ -150,7 +151,9 @@ examples/madam-client.env.example   Pi client defaults
   is left alone.
 * **HAT audio works:** card `seeed2micvoicec`; 2-channel capture; JST speaker
   on the `LINE` output. Comfortable persisted settings are
-  `PCM 127 / Line DAC 105 / Line 7 (unmuted)`; capture PGA is 22 dB.
+  `PCM 127 / Line DAC 105 / Line 7 (unmuted)`; capture PGA is **16 dB**
+  (22 dB was hot: ambient peak −2.2 dB). At 16 dB a quiet room was mean −31 dB /
+  peak −19.5 dB, and normal speech peaked around −6 dB.
 * **End-to-end proof:** an acoustic loopback (TTS through the JST speaker,
   recorded by the HAT mics) transcribed via Google STT as
   “Dit is een test van de kartonnen madame”.
@@ -169,11 +172,10 @@ examples/madam-client.env.example   Pi client defaults
 ## Needs Vic (next steps)
 
 1. The arcade button (GPIO27) and LED (GPIO22) are physically tested; the M5
-   client records, calls `/v1/turn`, and plays the reply. The new host STT lab
-   (`docs/stt-evaluation.md`) shows Google Cloud STT + phrase hints leading the
-   synthetic run (88.9% word accuracy, zero no-speech false positives), while
-   a Groq prompt leaks into silence and must stay disabled without VAD. Human /
-   HAT tests and capture-gain tuning remain.
+   client records, calls `/v1/turn`, and plays the reply. Production STT is now
+   Google Cloud `nl-BE` with phrase hints and peak normalization; real human
+   turns (“Ik zeg aap”, “status”, “poes”, “slang”) all succeeded. The host STT
+   lab remains in `docs/stt-evaluation.md`; continue with more speakers/rooms.
 2. Make the JST speaker connection permanent once the provisional wiring is
    confirmed (it already sounds comfortable and clear).
 3. M3/M4/M5 are done. M6 hardening is in progress: token rotated, LAN-only

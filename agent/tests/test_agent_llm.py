@@ -77,7 +77,7 @@ def test_llm_tool_call_submits_word(tmp_path):
     response = client.post(
         "/v1/agent",
         headers=headers,
-        json={"text": "Ik zeg aap", "game_id": game_id, "player_id": "p1"},
+        json={"text": "Ik noem aap", "game_id": game_id, "player_id": "p1"},
     )
     assert response.status_code == 200
     body = response.json()

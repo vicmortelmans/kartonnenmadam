@@ -35,6 +35,35 @@ def test_pa_alias_passes_instead_of_submitting_a_word(client, headers):
     assert "pas" in body["reply"].lower()
 
 
+def test_ik_zeg_word_phrase_submits_a_word_not_end_game(client, headers):
+    game_id = create_game(client, headers)
+    response = client.post(
+        "/v1/agent",
+        headers=headers,
+        json={"text": "Ik zeg aap.", "game_id": game_id, "player_id": "p1"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["state"]["status"] == "active"
+    assert body["state"]["players"][0]["score"] == 3
+    assert body["state"]["current_player"] == "p2"
+
+
+def test_het_woord_is_word_phrase_submits_a_word(client, headers):
+    game_id = create_game(client, headers)
+    response = client.post(
+        "/v1/agent",
+        headers=headers,
+        json={
+            "text": "Het woord is aap.",
+            "game_id": game_id,
+            "player_id": "p1",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["state"]["players"][0]["score"] == 3
+
+
 def test_stoppen_alias_ends_the_game(client, headers):
     game_id = create_game(client, headers)
     response = client.post(

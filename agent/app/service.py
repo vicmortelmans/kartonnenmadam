@@ -8,6 +8,7 @@ import wave
 from dataclasses import dataclass
 from typing import Any
 
+from app.audio import normalize_peak_wav
 from app.config import Settings
 from app.db import GameRepository
 from app.game.registry import get_engine
@@ -263,8 +264,8 @@ class GameService:
         if self.stt is None or self.tts is None or self.tts_cache is None:
             raise TurnUnavailable("STT or TTS is not configured")
         validate_wav(audio, self.settings.stt_max_upload_bytes)
-        stt_language = (language or self.settings.stt_language).strip()
-        stt_language = stt_language.split("-")[0].lower() or "nl"
+        audio = normalize_peak_wav(audio)
+        stt_language = (language or self.settings.stt_language).strip() or "nl"
         transcript = self.stt.transcribe(audio, stt_language).strip()
         if not transcript:
             raise STTError("no speech recognized")
@@ -298,7 +299,27 @@ class GameService:
             "pas", "pass",
         }:
             return True
+        if self._is_word_phrase(stripped):
+            return True
         return bool(stripped) and not any(c.isspace() for c in stripped)
+
+    def _is_word_phrase(self, text: str) -> bool:
+        """Recognise the short voice forms that unambiguously contain one word."""
+        lowered = text.strip().lower()
+        for prefix in (
+            "ik zeg ",
+            "het woord is ",
+            "woord:",
+            "woord: ",
+            "zeg:",
+            "zeg ",
+        ):
+            if lowered.startswith(prefix):
+                candidate = text.strip()[len(prefix):].strip()
+                return bool(candidate) and not any(
+                    char.isspace() for char in candidate
+                )
+        return False
 
 
     def _agent_text_rules(
@@ -341,10 +362,19 @@ class GameService:
             )
 
         word = text
-        for prefix in ("woord:", "zeg:", "ik zeg "):
+        for prefix in (
+            "woord:",
+            "woord: ",
+            "zeg:",
+            "zeg ",
+            "ik zeg ",
+            "het woord is ",
+        ):
             if lowered.startswith(prefix):
                 word = text[len(prefix):].strip()
                 break
+        if word and not any(char.isspace() for char in word):
+            word = word.strip().strip(".!?,;:\"'")
         if word and not any(char.isspace() for char in word):
             result = self.apply_action(
                 request.game_id,

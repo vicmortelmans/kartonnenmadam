@@ -1,8 +1,9 @@
 # Kartonnen Madam agent — M0–M6
 
 Agent service with a deterministic **last-letter word game**, a Groq
-natural-language front end, a voice turn endpoint (Groq Whisper STT +
-Google Chirp3-HD TTS), and local speaker enrollment/identification.
+natural-language front end, a voice turn endpoint (Google Cloud STT `nl-BE`
+by default, with a Groq Whisper fallback; Google Chirp3-HD TTS), and local
+speaker enrollment/identification.
 
 ## What is here
 
@@ -10,7 +11,8 @@ Google Chirp3-HD TTS), and local speaker enrollment/identification.
 * SQLite game/turn/score storage (`data/madam.db`) and TTS WAV cache
 * Deterministic word-game engine, Dutch narration, Groq LLM interpretation (M2)
 * `POST /v1/turn`: WAV in → transcript → game reply → WAV out (M3)
-* Groq `whisper-large-v3-turbo` STT and Google Chirp3-HD `nl-BE` TTS
+* Google Cloud STT `nl-BE` (production) with Groq Whisper fallback; Google
+  Chirp3-HD `nl-BE` TTS
 * Local WeSpeaker speaker profiles with consent + deletion (M4)
 * Bearer-token auth (`MADAM_DEVICE_TOKEN`; disabled if empty)
 * Dockerfile + Compose for `vicstp` / later VPS
@@ -111,21 +113,23 @@ If the provider fails, `/v1/agent` falls back to the deterministic text parser.
 `POST /v1/turn` accepts a multipart WAV (`file`) and optional `game_id`,
 `player_id`, `language`; it returns `audio/wav` with:
 
-* `X-Madam-Transcript` — percent-encoded Whisper transcript
+* `X-Madam-Transcript` — percent-encoded speech transcript
 * `X-Madam-Reply` — percent-encoded Dutch reply
 * `X-Madam-Game-Id`
 * `X-Madam-TTS-Cache: hit|miss`
 
-Input must be 16-bit PCM WAV, mono/stereo, 8–48 kHz, 0.2–30 s.  STT uses Groq
-`whisper-large-v3-turbo`; TTS uses Google Chirp3-HD `nl-BE`
-(`nl-BE-Chirp3-HD-Achernar`, 24 kHz `LINEAR16`).  WAVs are cached by
-text+voice hash under `MADAM_TTS_CACHE_DIR` and recorded in the `tts_cache`
-table.
+Input must be 16-bit PCM WAV, mono/stereo, 8–48 kHz, 0.2–30 s.  Production
+STT is Google Cloud STT `nl-BE` (short words are padded to 1.6 s); set
+`STT_PROVIDER=groq` for Whisper `whisper-large-v3`.  TTS uses Google
+Chirp3-HD `nl-BE` (`nl-BE-Chirp3-HD-Achernar`, 24 kHz `LINEAR16`).  WAVs are
+cached by text+voice hash under `MADAM_TTS_CACHE_DIR` and recorded in the
+`tts_cache` table.
 
-Environment (see `.env.example`): `GROQ_API_KEY`, `STT_MODEL`,
-`STT_LANGUAGE`, `GOOGLE_APPLICATION_CREDENTIALS`, `TTS_VOICE`, `TTS_LANGUAGE`,
-`TTS_SAMPLE_RATE`, `MADAM_TTS_CACHE_DIR`.  The Google service-account JSON is
-mounted at `/secrets/cloud_speech.json` and is never committed.
+Environment (see `.env.example`): `GROQ_API_KEY`, `STT_PROVIDER`,
+`STT_MODEL`, `STT_LANGUAGE`, `STT_PROMPT`, `GOOGLE_APPLICATION_CREDENTIALS`,
+`TTS_VOICE`, `TTS_LANGUAGE`, `TTS_SAMPLE_RATE`, `MADAM_TTS_CACHE_DIR`.  The
+Google service-account JSON is mounted at `/secrets/cloud_speech.json` and is
+never committed.
 
 ## M4: speaker enrollment/identification
 

@@ -60,12 +60,14 @@ headphone output. The comfortable, persisted settings are:
 | `PCM` | 127 (0 dB; PipeWire may raise it from the stored value) |
 | `Line DAC` | 105 (−6.5 dB) |
 | `Line` | 7 (+7.0 dB), **unmuted** |
-| `PGA` (capture) | 44 (22 dB), AGC off |
+| `PGA` (capture) | 32 (16 dB), AGC off |
 
 Stored with `sudo alsactl store`; they survived a reboot. Higher analog settings
 (PCM 120 / Line DAC 118 / Line 9) clipped and distorted; much lower settings
-were barely audible. The JST connection is a provisional 2-wire connection to
-the AIY speaker and is confirmed working.
+were barely audible. Capture PGA is **32 (16 dB)**; 44 (22 dB) made the ambient
+floor hot (mean −9 dB / peak −2.2 dB), while 16 dB gave mean −31 dB / peak
+−19.5 dB in the same room. The JST connection is a provisional 2-wire
+connection to the AIY speaker and is confirmed working.
 
 **The “silent playback” false alarm:** `hw_check.py` used to generate its
 440 Hz test tone at only **−21 dBFS**, so even `--volume 1` sounded quiet. The
@@ -82,9 +84,10 @@ arecord -D plughw:CARD=seeed2micvoicec -c 2 -r 48000 -f S16_LE -d 3 /tmp/mic.wav
 ```
 
 A normal spoken take in a quiet room measured about **−32 dB mean / −13 dB
-peak**; the earlier dead-mic state was −60…−70 dB. An acoustic loopback (play
-the known Dutch TTS while recording from the HAT mics) transcribed through
-Google STT as:
+peak** at the old 22 dB PGA. After lowering PGA to 16 dB, ambient measured
+mean −31 dB / peak −19.5 dB, and normal speech peaked around −6 dB. An acoustic
+loopback (play the known Dutch TTS while recording from the HAT mics)
+transcribed through Google STT as:
 
 ```text
 Dit is een test van de kartonnen madame

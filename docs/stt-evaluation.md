@@ -11,9 +11,8 @@ STT provider so game logic and TTS do not influence the measurement.
 * Google TTS fixture generation works with the existing service account.
 * ffmpeg acoustic simulation works: clean 48 kHz stereo, 16 kHz mono,
   muffled/low-pass, quiet, pink-noise, clipped, and far/reverberant variants.
-* Groq turbo and `whisper-large-v3` can be compared with and without a Dutch
-  prompt. Google STT is wired as an optional provider and needs
-  `google-cloud-speech` in the host venv.
+* Groq turbo/`whisper-large-v3` and Google Cloud STT are compared with and
+  without phrase hints; Google is now the production provider (see below).
 * Generated files live in `stt-lab/` and are git-ignored.
 
 The lab can run while the Pi is off. The physical microphone/speaker tests are
@@ -149,6 +148,30 @@ Key findings:
 
 The full matrix is in the ignored `stt-lab/results/` tree; the generated audio
 is not committed.
+
+## Real HAT/human results (2026-12-07)
+
+The Pi was brought back with **PGA 32 (16 dB)**, AGC off. At 22 dB the ambient
+floor was mean −9 dB / peak −2.2 dB; at 16 dB it was mean −31 dB / peak
+−19.5 dB in the same room.
+
+| Take | Raw peak | Result |
+|---|---:|---|
+| human “Ik zeg aap” | −5.6 dB | Google: “ik zeg aap”; Groq large-v3: “Ik zeg aap.”; turbo: “Ik zeg af.” |
+| human “status” (quiet) | −20.0 dB | raw: Google “stalkers”, large “Start.”, turbo “Status”; after peak normalization: Google “status”, large “Status” |
+| arcade “poes” | 0.0 dB (clipped) | Google: “poes”; Groq large and turbo: “Oeh.” |
+
+Real sequential M5 turns against production:
+
+* “Ik zeg aap.” → **accepted, 3 points**
+* “status” → **correct score announcement**
+* “poes” → **accepted, 4 points**
+* arcade button “slang” → **accepted, 5 points**
+
+Google Cloud STT was selected as the production provider because it was the
+only one that recovered the clipped short word “poes”. Production now also
+normalizes the peak to about −6 dBFS (bounded gain) before STT and pads Google
+input to 1.6 s. Groq remains available via `STT_PROVIDER=groq`.
 
 ## Decision gates
 

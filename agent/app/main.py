@@ -37,6 +37,7 @@ from app.models import (
     SpeakerListResponse,
     SpeakerProfile,
 )
+from app.providers.google_stt import GoogleSTT
 from app.providers.llm import GroqLLM, LLMClient, LLMError
 from app.providers.speaker import (
     SherpaSpeakerEmbedder,
@@ -92,7 +93,10 @@ def create_app(
             )
     if stt is None and settings.stt_enabled:
         try:
-            stt = GroqSTT(settings)
+            if settings.stt_provider == "google":
+                stt = GoogleSTT(settings)
+            else:
+                stt = GroqSTT(settings)
         except STTError as exc:
             logging.getLogger(__name__).warning(
                 "STT disabled: %s", exc
@@ -162,6 +166,7 @@ def create_app(
             llm_narrate=settings.llm_narrate,
             llm_quality=settings.llm_quality,
             stt_model=settings.stt_model,
+            stt_provider=settings.stt_provider,
             stt_enabled=stt is not None,
             tts_provider=settings.tts_provider,
             tts_voice=settings.tts_voice,

@@ -36,6 +36,7 @@ class Settings:
     stt_provider: str = "groq"
     stt_base_url: str = "https://api.groq.com/openai/v1"
     stt_language: str = "nl"
+    stt_prompt: str = ""
     stt_timeout: float = 30.0
     stt_max_upload_bytes: int = 15_000_000
 
@@ -96,6 +97,7 @@ class Settings:
                 ),
             ),
             stt_language=os.environ.get("STT_LANGUAGE", "nl"),
+            stt_prompt=os.environ.get("STT_PROMPT", ""),
             stt_timeout=float(os.environ.get("STT_TIMEOUT", "30")),
             stt_max_upload_bytes=int(
                 os.environ.get("MADAM_MAX_AUDIO_BYTES", "15000000")
@@ -132,7 +134,11 @@ class Settings:
 
     @property
     def stt_enabled(self) -> bool:
-        return bool(self.llm_api_key) and self.stt_provider == "groq"
+        if self.stt_provider == "groq":
+            return bool(self.llm_api_key)
+        if self.stt_provider == "google":
+            return bool(self.google_application_credentials)
+        return False
 
     @property
     def tts_enabled(self) -> bool:
