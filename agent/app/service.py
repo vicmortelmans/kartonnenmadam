@@ -79,6 +79,21 @@ HELP = (
     "Voorbeeld: {\"text\":\"aap\",\"game_id\":\"...\",\"player_id\":\"p1\"}."
 )
 
+# STT tests consistently returned "pa" for "pas" and "stoppen" for "stop".
+# Keep this list deliberately small and command-only: never silently rewrite
+# arbitrary game words, because that could award points for the wrong word.
+COMMAND_ALIASES = {
+    "pa": "pas",
+    "stopp": "stop",
+    "stoppen": "stop",
+    "eindigen": "stop",
+}
+
+
+def normalized_command(text: str) -> str:
+    value = text.strip().lower().rstrip(".!?,;:")
+    return COMMAND_ALIASES.get(value, value)
+
 TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
@@ -275,7 +290,7 @@ class GameService:
     def _is_simple_command(self, text: str) -> bool:
         """Explicit commands and single words bypass the LLM."""
         stripped = text.strip()
-        command = stripped.lower().rstrip(".!?")
+        command = normalized_command(stripped)
         if command in {
             "help", "?", "hulp",
             "status", "score", "scores", "stand",
@@ -294,18 +309,19 @@ class GameService:
         player_id = request.player_id or view.get("current_player")
         text = request.text.strip()
         lowered = text.lower()
+        command = normalized_command(text)
 
-        if lowered in {"help", "?", "hulp"}:
+        if command in {"help", "?", "hulp"}:
             return AgentResponse(
                 game_id=request.game_id, reply=HELP, state=view
             )
-        if lowered in {"status", "score", "scores", "stand"}:
+        if command in {"status", "score", "scores", "stand"}:
             return AgentResponse(
                 game_id=request.game_id,
                 reply=engine.status_narration(state),
                 state=view,
             )
-        if lowered in {"stop", "einde", "end", "klaar"}:
+        if command in {"stop", "einde", "end", "klaar"}:
             result = self.apply_action(
                 request.game_id, player_id, {"type": "end_game"}
             )
@@ -314,7 +330,7 @@ class GameService:
                 reply=result.narration,
                 state=result.state,
             )
-        if lowered in {"pas", "pass"}:
+        if command in {"pas", "pass"}:
             result = self.apply_action(
                 request.game_id, player_id, {"type": "pass"}
             )

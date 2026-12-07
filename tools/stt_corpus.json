@@ -1,0 +1,133 @@
+[
+  {
+    "id": "cmd_status",
+    "kind": "command",
+    "text": "status",
+    "expected": "status"
+  },
+  {
+    "id": "cmd_pas",
+    "kind": "command",
+    "text": "pas",
+    "expected": "pas"
+  },
+  {
+    "id": "cmd_stop",
+    "kind": "command",
+    "text": "stop",
+    "expected": "stop"
+  },
+  {
+    "id": "cmd_help",
+    "kind": "command",
+    "text": "help",
+    "expected": "help"
+  },
+  {
+    "id": "cmd_stand",
+    "kind": "command",
+    "text": "wat is de stand",
+    "expected": "wat is de stand"
+  },
+  {
+    "id": "word_aap",
+    "kind": "word",
+    "text": "aap",
+    "expected": "aap",
+    "subject": "dieren"
+  },
+  {
+    "id": "word_oor",
+    "kind": "word",
+    "text": "oor",
+    "expected": "oor",
+    "subject": "dieren"
+  },
+  {
+    "id": "word_uil",
+    "kind": "word",
+    "text": "uil",
+    "expected": "uil",
+    "subject": "dieren"
+  },
+  {
+    "id": "word_raaf",
+    "kind": "word",
+    "text": "raaf",
+    "expected": "raaf",
+    "subject": "dieren"
+  },
+  {
+    "id": "word_poes",
+    "kind": "word",
+    "text": "poes",
+    "expected": "poes",
+    "subject": "dieren"
+  },
+  {
+    "id": "word_hond",
+    "kind": "word",
+    "text": "hond",
+    "expected": "hond",
+    "subject": "dieren"
+  },
+  {
+    "id": "word_noot",
+    "kind": "word",
+    "text": "noot",
+    "expected": "noot",
+    "subject": "dieren"
+  },
+  {
+    "id": "word_zebra",
+    "kind": "word",
+    "text": "zebra",
+    "expected": "zebra",
+    "subject": "dieren"
+  },
+  {
+    "id": "word_olifant",
+    "kind": "word",
+    "text": "olifant",
+    "expected": "olifant",
+    "subject": "dieren"
+  },
+  {
+    "id": "phrase_ik_zeg_aap",
+    "kind": "phrase",
+    "text": "Ik zeg aap",
+    "expected": "ik zeg aap"
+  },
+  {
+    "id": "phrase_het_woord_is_aap",
+    "kind": "phrase",
+    "text": "Het woord is aap",
+    "expected": "het woord is aap"
+  },
+  {
+    "id": "phrase_doe_status",
+    "kind": "phrase",
+    "text": "Doe maar status",
+    "expected": "doe maar status"
+  },
+  {
+    "id": "phrase_ik_wil_passen",
+    "kind": "phrase",
+    "text": "Ik wil passen",
+    "expected": "ik wil passen"
+  },
+  {
+    "id": "neg_silence",
+    "kind": "negative",
+    "negative": "silence",
+    "text": "",
+    "expected": ""
+  },
+  {
+    "id": "neg_noise",
+    "kind": "negative",
+    "negative": "noise",
+    "text": "",
+    "expected": ""
+  }
+]

@@ -110,7 +110,7 @@ cd agent && docker compose ps
 * Pi client: `tools/madam_client.py` deployed at `/home/vic/km/madam_client.py`;
   push-to-talk, `/v1/turn`, WAV playback, saved game, optional speaker ID.
 * Next: host UFW/sleep hardening with sudo, static DHCP reservations on the
-  router, and confirm the HAT-button loop; then M7 VPS migration.
+  router, and the arcade button/LED end-to-end loop; then M7 VPS migration.
 
 ## Layout
 
@@ -122,10 +122,13 @@ docs/roadmap.md           OS/software plan and housekeeping decisions
 docs/upgrade-recovery.md  what was upgraded and how to recover if it bricks
 docs/voice-assistant-plan.md   STT/LLM/TTS architecture, services, costs, phases
 docs/agent-architecture.md     agent deployment, Groq policy, milestones
+docs/stt-evaluation.md         host STT lab: fixtures, acoustic variants, scoring
 docs/word-game.md              last-letter word game rules and API
 tools/pi.py               run a command on the Pi over SSH (paramiko)
 tools/hw_check.py         hardware self-test, runs on the Pi (HAT defaults)
 tools/madam_client.py     M5 push-to-talk client, runs on the Pi
+tools/stt_lab.py          host-only STT fixture/simulation/scoring lab
+tools/stt_corpus.json     fixed Dutch STT evaluation corpus
 tools/backup_agent.py     SQLite backup + integrity check + 30-day prune
 tools/harden_host.sh      UFW LAN-only rules + mask sleep targets (sudo)
 tools/respeaker-2mic-v2_0-overlay.dts   HAT overlay with codec supply links
@@ -166,9 +169,11 @@ examples/madam-client.env.example   Pi client defaults
 ## Needs Vic (next steps)
 
 1. The arcade button (GPIO27) and LED (GPIO22) are physically tested; the M5
-   client records, calls `/v1/turn`, and plays the reply. Short Dutch words
-   were misheard by Whisper (“status”→“Teetus”, “aap”→“Op”); tune placement/
-   gain or add an STT prompt if this persists.
+   client records, calls `/v1/turn`, and plays the reply. The new host STT lab
+   (`docs/stt-evaluation.md`) shows Google Cloud STT + phrase hints leading the
+   synthetic run (88.9% word accuracy, zero no-speech false positives), while
+   a Groq prompt leaks into silence and must stay disabled without VAD. Human /
+   HAT tests and capture-gain tuning remain.
 2. Make the JST speaker connection permanent once the provisional wiring is
    confirmed (it already sounds comfortable and clear).
 3. M3/M4/M5 are done. M6 hardening is in progress: token rotated, LAN-only
