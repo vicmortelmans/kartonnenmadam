@@ -130,6 +130,8 @@ tools/hw_check.py         hardware self-test, runs on the Pi (HAT defaults)
 tools/madam_client.py     M5 push-to-talk client, runs on the Pi
 tools/stt_lab.py          host-only STT fixture/simulation/scoring lab
 tools/stt_corpus.json     fixed Dutch STT evaluation corpus
+tools/acoustic_capture.py physical Pi capture with button/beep trigger
+tools/human_stt_eval.py  score a physical capture directory
 tools/backup_agent.py     SQLite backup + integrity check + 30-day prune
 tools/harden_host.sh      UFW LAN-only rules + mask sleep targets (sudo)
 tools/respeaker-2mic-v2_0-overlay.dts   HAT overlay with codec supply links

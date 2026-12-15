@@ -105,6 +105,34 @@ muffling, room noise, and human voices.
 * Clipped variants are labelled so a model comparison on clipped audio is not
   mistaken for a model-quality result.
 
+## Physical human matrix
+
+The physical capture helper runs **on the Pi** and uses the arcade button as a
+trigger (no TTS prompt, to avoid contaminating pronunciation):
+
+```bash
+# Copy the helper and corpus once.
+scp tools/acoustic_capture.py tools/stt_corpus.json vic@google:/home/vic/km/
+
+# On the Pi: one beep/LED blink per item; press/hold, speak, release.
+python3 /home/vic/km/acoustic_capture.py \
+  --corpus /home/vic/km/stt_corpus.json \
+  --condition baseline --out /tmp/human-stt/baseline \
+  --button-pin 27 --led-pin 22
+```
+
+Copy `baseline/` back to the workstation under `stt-human/`, then score:
+
+```bash
+agent/.venv/bin/python tools/human_stt_eval.py \
+  --dir stt-human/baseline --provider google
+```
+
+The scorer applies the production peak normalization and reports exact,
+WER/CER, command/word accuracy, peaks, and failures in `results.json`.
+Condition labels are physical, not automatic: use `distance60`, `muffle`,
+`noise`, etc., and keep the setup honest.
+
 ## First host results (synthetic, 2026-12-07)
 
 Corpus: 20 fixtures × 7 variants × one `nl-BE` Chirp3 voice; 18 scored
@@ -172,6 +200,47 @@ Google Cloud STT was selected as the production provider because it was the
 only one that recovered the clipped short word “poes”. Production now also
 normalizes the peak to about −6 dBFS (bounded gain) before STT and pads Google
 input to 1.6 s. Groq remains available via `STT_PROVIDER=groq`.
+
+### Controlled human matrix (button-triggered, 2026-12-07)
+
+The first attempt used Google TTS as an audible prompt. That was invalid for
+lexical testing: the `nl-BE` voice mispronounced some words (for example
+“noot” sounded like “noet”), so the speaker was repeating synthetic
+pronunciation. Those captures are kept only as reference and are not used
+below.
+
+The valid matrix uses the **arcade button as the trigger**, no TTS prompt.
+The operator reads a fixed list, presses/holds for each beep/LED blink, says
+the word naturally, and releases. Production path: Google STT `nl-BE` with
+phrase hints and peak normalization.
+
+| Condition | Overall exact | Commands | Words | Phrases | No-speech FP |
+|---|---:|---:|---:|---:|---:|
+| Baseline, 20–30 cm, quiet | **17/18 (94.4%)** | 5/5 | 8/9 | 4/4 | 0/2 |
+| 60 cm, quiet | **13/18 (72.2%)** | 5/5 | 7/9 | 1/4 | 0/2 |
+| Thin cloth over HAT mics, 20–30 cm | **15/18 (83.3%)** | 5/5 | 7/9 | 3/4 | 0/2 |
+| Background noise, 20–30 cm | **11/18 (61.1%)** | 4/5 | 5/9 | 2/4 | 0/2 |
+
+Observed failure patterns:
+
+* `uil` → “oh” in every condition; it is the persistent short-word failure.
+* `noot` is correct in normal/button and 60 cm, but became “brood” with the
+  cloth muffle; it had been wrong when repeating the TTS prompt because the
+  prompt itself was mispronounced.
+* Commands are robust in quiet conditions (5/5), but `pas` disappeared in
+  noise.
+* 60 cm also distorted longer phrases (“Ik zeg aap” → “zich af”, “Het woord
+  is aap” → “zwarte schaap”); this is a real distance effect.
+* There were **zero no-speech false positives** across the matrix.
+
+Implications:
+
+* Close-talk quiet play is viable: only one word failed repeatedly.
+* Far-field and noisy conditions need either a carrier phrase (“Ik zeg …”),
+  confirmation/retry, or a better microphone; changing the STT model alone is
+  unlikely to make short isolated words reliable.
+* Do not use synthetic TTS prompts for human lexical evaluation; use a visual
+  list plus the physical button.
 
 ## Decision gates
 
