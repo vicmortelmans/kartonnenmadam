@@ -265,6 +265,9 @@ def create_app(
             "X-Madam-Reply": quote(result.reply, safe=""),
             "X-Madam-Game-Id": result.game_id or "",
             "X-Madam-TTS-Cache": "hit" if result.tts_cached else "miss",
+            "X-Madam-STT-Ms": f"{result.stt_ms:.0f}",
+            "X-Madam-Agent-Ms": f"{result.agent_ms:.0f}",
+            "X-Madam-TTS-Ms": f"{result.tts_ms:.0f}",
             "Content-Disposition": 'inline; filename="reply.wav"',
         }
         return Response(
@@ -314,6 +317,9 @@ def create_app(
             "X-Madam-Transcript": quote(result.transcript, safe=""),
             "X-Madam-Reply": quote(result.reply, safe=""),
             "X-Madam-TTS-Cache": "hit" if result.tts_cached else "miss",
+            "X-Madam-STT-Ms": f"{result.stt_ms:.0f}",
+            "X-Madam-Agent-Ms": f"{result.agent_ms:.0f}",
+            "X-Madam-TTS-Ms": f"{result.tts_ms:.0f}",
             "Content-Disposition": 'inline; filename="reply.wav"',
         }
         return Response(

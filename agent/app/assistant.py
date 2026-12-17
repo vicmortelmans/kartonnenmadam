@@ -13,6 +13,7 @@ explicit prevents a general LLM from bypassing game state or authorization.
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -57,6 +58,9 @@ class AssistantTurnResult:
     reply: str
     audio: bytes
     tts_cached: bool
+    stt_ms: float = 0.0
+    agent_ms: float = 0.0
+    tts_ms: float = 0.0
 
 
 class AssistantService:
@@ -155,21 +159,30 @@ class AssistantService:
         validate_wav(audio, self.settings.stt_max_upload_bytes)
         audio = normalize_peak_wav(audio)
         stt_language = (language or self.settings.stt_language).strip() or "nl"
+        started = time.monotonic()
         transcript = self.stt.transcribe(audio, stt_language).strip()
+        stt_ms = (time.monotonic() - started) * 1000
         if not transcript:
             raise STTError("no speech recognized")
+        started = time.monotonic()
         response = self.handle_text(
             transcript, session_id=session_id, player_id=player_id
         )
+        agent_ms = (time.monotonic() - started) * 1000
+        started = time.monotonic()
         audio_bytes, cached = self.tts_cache.get_or_synthesize(
             self.tts, response.reply
         )
+        tts_ms = (time.monotonic() - started) * 1000
         return AssistantTurnResult(
             session_id=response.session_id,
             transcript=transcript,
             reply=response.reply,
             audio=audio_bytes,
             tts_cached=cached,
+            stt_ms=round(stt_ms, 1),
+            agent_ms=round(agent_ms, 1),
+            tts_ms=round(tts_ms, 1),
         )
 
         self.stt = stt

@@ -127,6 +127,7 @@ docs/upgrade-recovery.md  what was upgraded and how to recover if it bricks
 docs/voice-assistant-plan.md   STT/LLM/TTS architecture, services, costs, phases
 docs/agent-architecture.md     agent deployment, Groq policy, milestones
 docs/stt-evaluation.md         host STT lab: fixtures, acoustic variants, scoring
+docs/demo.md                  demo walkthrough: text, voice, game, barge-in
 docs/word-game.md              last-letter word game rules and API
 tools/pi.py               run a command on the Pi over SSH (paramiko)
 tools/hw_check.py         hardware self-test, runs on the Pi (HAT defaults)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import logging
+import time
 import uuid
 import wave
 from dataclasses import dataclass
@@ -47,6 +48,9 @@ class TurnResult:
     state: dict[str, Any] | None
     audio: bytes
     tts_cached: bool
+    stt_ms: float = 0.0
+    agent_ms: float = 0.0
+    tts_ms: float = 0.0
 
 
 def validate_wav(audio: bytes, max_bytes: int) -> None:
@@ -266,9 +270,12 @@ class GameService:
         validate_wav(audio, self.settings.stt_max_upload_bytes)
         audio = normalize_peak_wav(audio)
         stt_language = (language or self.settings.stt_language).strip() or "nl"
+        started = time.monotonic()
         transcript = self.stt.transcribe(audio, stt_language).strip()
+        stt_ms = (time.monotonic() - started) * 1000
         if not transcript:
             raise STTError("no speech recognized")
+        started = time.monotonic()
         response = self.agent_text(
             AgentRequest(
                 text=transcript,
@@ -276,9 +283,12 @@ class GameService:
                 player_id=player_id,
             )
         )
+        agent_ms = (time.monotonic() - started) * 1000
+        started = time.monotonic()
         audio_bytes, cached = self.tts_cache.get_or_synthesize(
             self.tts, response.reply
         )
+        tts_ms = (time.monotonic() - started) * 1000
         return TurnResult(
             transcript=transcript,
             reply=response.reply,
@@ -286,6 +296,9 @@ class GameService:
             state=response.state,
             audio=audio_bytes,
             tts_cached=cached,
+            stt_ms=round(stt_ms, 1),
+            agent_ms=round(agent_ms, 1),
+            tts_ms=round(tts_ms, 1),
         )
 
     def _is_simple_command(self, text: str) -> bool:

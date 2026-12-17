@@ -267,26 +267,66 @@ def identify_speaker(base_url: str, token: str, path: str) -> str | None:
     return None
 
 
-def play_wav(path: str, args) -> None:
+def print_timings(response) -> None:
+    values = [
+        (label, response.headers.get(header))
+        for header, label in (
+            ("X-Madam-STT-Ms", "stt"),
+            ("X-Madam-Agent-Ms", "agent"),
+            ("X-Madam-TTS-Ms", "tts"),
+        )
+    ]
+    values = [(label, value) for label, value in values if value]
+    if values:
+        print("timings (ms): " + ", ".join(f"{name}={value}" for name, value in values))
+
+
+def play_wav(path: str, args) -> bool:
     if args.no_play:
-        return
+        return False
     GPIO = None
-    if args.led_pin:
+    if args.led_pin or args.button_pin:
         import RPi.GPIO as GPIO  # noqa: N813
 
         GPIO.setmode(GPIO.BCM)
         GPIO.setwarnings(False)
-        _setup_led(GPIO, args)
-        _led_on(GPIO, args)
+        if args.led_pin:
+            _setup_led(GPIO, args)
+            _led_on(GPIO, args)
+        if args.button_pin:
+            GPIO.setup(args.button_pin, GPIO.IN, pull_up_down=GPIO.PUD_UP)
+    interrupted = False
     try:
-        subprocess.run(
+        if not args.button_pin:
+            subprocess.run(
+                ["aplay", "-q", "-D", args.out_device, path],
+                check=False,
+            )
+            return False
+        player = subprocess.Popen(
             ["aplay", "-q", "-D", args.out_device, path],
-            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
+        while player.poll() is None:
+            if GPIO.input(args.button_pin) == 0:
+                interrupted = True
+                player.terminate()
+                try:
+                    player.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    player.kill()
+                print("playback interrupted")
+                break
+            time.sleep(0.02)
+        return interrupted
     finally:
         if GPIO is not None:
-            _led_off(GPIO, args)
-            GPIO.cleanup(args.led_pin)
+            if args.led_pin:
+                _led_off(GPIO, args)
+            pins = [pin for pin in (args.led_pin, args.button_pin) if pin]
+            if pins:
+                GPIO.cleanup(pins)
 
 
 def turn(
@@ -321,6 +361,7 @@ def turn(
     print(f"madam: {reply}")
     if cache:
         print(f"(TTS cache: {cache})")
+    print_timings(response)
     if returned_game:
         save_state(
             {
@@ -428,6 +469,7 @@ def assistant_turn(
     print(f"madam: {reply}")
     if cache:
         print(f"(TTS cache: {cache})")
+    print_timings(response)
     if returned_session:
         state = load_state()
         state.update(
