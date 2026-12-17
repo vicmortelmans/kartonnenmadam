@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.providers.llm import ToolCall
 from app.skills import SkillStore
-from app.web import PageContent, SearchResult
+from app.web import PageContent, SearchResult, WebError
 
 
 class FakeChatLLM:
@@ -77,6 +77,12 @@ class FakeWebLLM(FakeChatLLM):
 
     def decide(self, system, user, tools):
         return self.decision
+
+
+class FailingFetchWeb(FakeWeb):
+    def fetch(self, url, max_chars=6000):
+        self.fetches.append((url, max_chars))
+        raise WebError("pagina HTTP 403")
 
 
 class FakeSkillLLM(FakeChatLLM):
@@ -229,6 +235,29 @@ def test_assistant_web_denial_is_replaced_with_sources(settings):
     body = response.json()
     assert "webtoegang" in body["reply"]
     assert body["sources"]
+
+
+def test_assistant_fetch_403_falls_back_to_search(settings):
+    fake = FakeWebLLM()
+    fake.decision = ToolCall(
+        "fetch_page", {"url": "https://www.standaard.be/"}
+    )
+    web = FailingFetchWeb()
+    client, headers = make_client(settings, fake, web=web)
+    response = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={
+            "text": "Ga naar de website van De Standaard en noem de "
+            "hoofdartikel-titel."
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["tool"] == "tool:web_search_fallback"
+    assert "niet rechtstreeks" in body["reply"]
+    assert body["sources"]
+    assert web.searches
 
 
 def test_assistant_creates_and_activates_skills(settings, tmp_path):

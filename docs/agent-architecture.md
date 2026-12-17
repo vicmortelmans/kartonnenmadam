@@ -96,7 +96,9 @@ Separate general-assistant mode alongside the deterministic game:
 * Deterministic first tools: time, date, help, repeat, stop.
 * Read-only web tools: local SearXNG `web_search` and bounded public-page
   `fetch_page`; sources are returned in text responses. Web content is treated
-  as untrusted data and cannot trigger tools or actions.
+  as untrusted data and cannot trigger tools or actions. If a page blocks
+  direct fetching (e.g. 403), the assistant falls back to a site/search lookup
+  and reports the retrieved headlines rather than claiming it has no web.
 * General free-form questions use a short Dutch Groq chat prompt. No
   side-effecting tools or game-state bypasses are allowed yet.
 * The Pi client uses `--mode assistant` or `MADAM_MODE=assistant`.
