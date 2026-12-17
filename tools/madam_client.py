@@ -426,6 +426,10 @@ def assistant_text(
         return
     body = response.json()
     print(f"madam: {body['reply']}")
+    for source in body.get("sources", []):
+        title = source.get("title", "")
+        url = source.get("url", "")
+        print(f"source: {title} — {url}")
     if body.get("session_id"):
         state = load_state()
         state.update(

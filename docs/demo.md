@@ -37,8 +37,13 @@ Good demo questions:
 
 * “Hoe laat is het?”
 * “Wat is een capibara?”
+* “Wat is er recent nieuw over Arduino?”
+* “Zoek op wanneer de volgende Belgische feestdag is.”
 * “Wat kun je doen?”
 * “Herhaal dat.”
+
+Web questions use the local SearXNG service and return short answers with
+source names. Press the button during the reply to interrupt it.
 
 ## 4. Word game
 

@@ -25,6 +25,7 @@ from app.db import (
     TTSCacheRepository,
     VoiceProfileRepository,
 )
+
 from app.models import (
     ActionResultResponse,
     ActionRequest,
@@ -61,6 +62,7 @@ from app.speakers import (
     SpeakerUnavailable,
 )
 from app.tts_cache import TTSCache
+from app.web import WebClient
 
 VERSION = "0.4.0"
 
@@ -81,6 +83,7 @@ def create_app(
     tts: TTSClient | None = None,
     speaker: SpeakerService | None = None,
     assistant: AssistantService | None = None,
+    web: WebClient | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(
@@ -131,6 +134,8 @@ def create_app(
             logging.getLogger(__name__).warning(
                 "speaker ID disabled: %s", exc
             )
+    if web is None and settings.web_enabled:
+        web = WebClient(settings)
     service = GameService(
         GameRepository(db),
         settings,
@@ -146,12 +151,14 @@ def create_app(
         stt=stt,
         tts=tts,
         tts_cache=tts_cache,
+        web=web,
     )
 
     app = FastAPI(title="Kartonnen Madam agent", version=VERSION)
     app.state.settings = settings
     app.state.service = service
     app.state.assistant = assistant
+    app.state.web = web
     app.state.db = db
     app.state.llm = llm
     app.state.stt = stt

@@ -54,6 +54,7 @@ class AssistantResponse(BaseModel):
     session_id: str
     reply: str
     tool: str | None = None
+    sources: list[dict[str, str]] = Field(default_factory=list)
 
 
 class AgentResponse(BaseModel):

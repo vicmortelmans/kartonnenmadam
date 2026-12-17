@@ -47,6 +47,17 @@ class Settings:
     tts_timeout: float = 20.0
     google_application_credentials: str = ""
 
+    search_url: str = "http://127.0.0.1:8890/search"
+    search_results: int = 3
+    search_timeout: float = 8.0
+    fetch_timeout: float = 10.0
+    fetch_max_bytes: int = 2_000_000
+    fetch_max_chars: int = 6000
+    web_cache_ttl: int = 600
+    web_user_agent: str = (
+        "KartonnenMadam/0.4 (+https://github.com/vic/kartonnenmadam)"
+    )
+
     speaker_model_path: str = (
         "models/wespeaker_en_voxceleb_resnet34.onnx"
     )
@@ -112,6 +123,25 @@ class Settings:
             google_application_credentials=os.environ.get(
                 "GOOGLE_APPLICATION_CREDENTIALS", ""
             ),
+            search_url=os.environ.get(
+                "MADAM_SEARCH_URL", "http://127.0.0.1:8890/search"
+            ),
+            search_results=int(os.environ.get("MADAM_SEARCH_RESULTS", "3")),
+            search_timeout=float(
+                os.environ.get("MADAM_SEARCH_TIMEOUT", "8")
+            ),
+            fetch_timeout=float(os.environ.get("MADAM_FETCH_TIMEOUT", "10")),
+            fetch_max_bytes=int(
+                os.environ.get("MADAM_FETCH_MAX_BYTES", "2000000")
+            ),
+            fetch_max_chars=int(
+                os.environ.get("MADAM_FETCH_MAX_CHARS", "6000")
+            ),
+            web_cache_ttl=int(os.environ.get("MADAM_WEB_CACHE_TTL", "600")),
+            web_user_agent=os.environ.get(
+                "MADAM_WEB_USER_AGENT",
+                "KartonnenMadam/0.4 (+https://github.com/vic/kartonnenmadam)",
+            ),
             speaker_model_path=os.environ.get(
                 "SPEAKER_MODEL_PATH",
                 "models/wespeaker_en_voxceleb_resnet34.onnx",
@@ -156,4 +186,8 @@ class Settings:
     @property
     def speaker_enabled(self) -> bool:
         return bool(self.speaker_model_path)
+
+    @property
+    def web_enabled(self) -> bool:
+        return bool(self.search_url)
 

@@ -6,16 +6,20 @@ from urllib.parse import unquote
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.providers.llm import ToolCall
+from app.web import PageContent, SearchResult
 
 
 class FakeChatLLM:
     def __init__(self):
         self.chat_calls = 0
         self.histories = []
+        self.prompts = []
 
     def chat(self, system, user, history=None):
         self.chat_calls += 1
         self.histories.append(list(history or []))
+        self.prompts.append(user)
         return f"Antwoord op: {user}"
 
     def decide(self, system, user, tools):
@@ -41,6 +45,39 @@ class FakeTTS:
         return buffer.getvalue()
 
 
+class FakeWeb:
+    def __init__(self):
+        self.searches = []
+        self.fetches = []
+
+    def search(self, query, max_results=3):
+        self.searches.append((query, max_results))
+        return [
+            SearchResult(
+                title="Bron een",
+                url="https://example.org/een",
+                snippet="Een nuttig fragment.",
+            )
+        ]
+
+    def fetch(self, url, max_chars=6000):
+        self.fetches.append((url, max_chars))
+        return PageContent(
+            url=url,
+            title="Bronpagina",
+            text="Dit is de tekst van de pagina.",
+        )
+
+
+class FakeWebLLM(FakeChatLLM):
+    def __init__(self):
+        super().__init__()
+        self.decision = ToolCall("web_search", {"query": "actueel onderwerp"})
+
+    def decide(self, system, user, tools):
+        return self.decision
+
+
 def wav_bytes():
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as handle:
@@ -51,12 +88,13 @@ def wav_bytes():
     return buffer.getvalue()
 
 
-def make_client(settings, llm, stt=None, tts=None):
+def make_client(settings, llm, stt=None, tts=None, web=None):
     app = create_app(
         replace(settings, llm_api_key="fake-key", llm_narrate=False),
         llm=llm,
         stt=stt,
         tts=tts,
+        web=web,
     )
     return TestClient(app), {"Authorization": "Bearer test-token"}
 
@@ -120,3 +158,23 @@ def test_assistant_audio_turn_uses_stt_tts(settings):
     assert response.headers["x-madam-transcript"] == "Hoe%20laat%20is%20het%3F"
     assert "Het is" in unquote(response.headers["x-madam-reply"])
     assert fake.chat_calls == 0
+
+
+def test_assistant_web_search_returns_sources(settings):
+    fake = FakeWebLLM()
+    web = FakeWeb()
+    client, headers = make_client(settings, fake, web=web)
+    response = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={"text": "Wat is er nieuw over arduino?"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["tool"] == "tool:web_search"
+    assert body["sources"] == [
+        {"title": "Bron een", "url": "https://example.org/een"}
+    ]
+    assert web.searches
+    assert fake.chat_calls == 1
+    assert "Bron een" in fake.prompts[0]

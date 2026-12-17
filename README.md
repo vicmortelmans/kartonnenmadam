@@ -102,8 +102,9 @@ cd agent && docker compose ps
   percent-encoded in `X-Madam-*` headers; WAVs are cached under
   `agent/data/tts`.
 * Assistant: `POST /v1/assistant` (text) and `/v1/assistant/turn` (WAV in/out)
-  provide persistent sessions, time/date/help/repeat tools, and short Dutch
-  Groq chat replies. The Pi selects it with `--mode assistant`.
+  provide persistent sessions, time/date/help/repeat tools, short Dutch Groq
+  chat replies, and read-only SearXNG web search/page fetching via the local
+  service. The Pi selects it with `--mode assistant`.
 * Speaker ID: local WeSpeaker VoxCeleb ResNet34 (256-D, model under
   `agent/models`, mounted at `/models`), enroll/identify/list/delete endpoints,
   explicit consent, no raw audio stored, threshold 0.80.
