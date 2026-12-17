@@ -178,3 +178,35 @@ def test_assistant_web_search_returns_sources(settings):
     assert web.searches
     assert fake.chat_calls == 1
     assert "Bron een" in fake.prompts[0]
+
+
+def test_assistant_web_capability_question_does_not_claim_no_access(settings):
+    fake = FakeChatLLM()
+    client, headers = make_client(settings, fake)
+    response = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={"text": "Kun je iets opzoeken op internet?"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["tool"] == "tool:web"
+    assert "Ja" in response.json()["reply"]
+    assert fake.chat_calls == 0
+
+
+def test_assistant_web_denial_is_replaced_with_sources(settings):
+    fake = FakeWebLLM()
+    fake.chat = lambda system, user, history=None: (
+        "Nee, ik kan geen live opzoekingen doen."
+    )
+    web = FakeWeb()
+    client, headers = make_client(settings, fake, web=web)
+    response = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={"text": "Wat is er nieuw over arduino?"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert "webtoegang" in body["reply"]
+    assert body["sources"]
