@@ -16,8 +16,10 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse, Response
 
+from app.assistant import AssistantService
 from app.config import Settings
 from app.db import (
+    AssistantRepository,
     Database,
     GameRepository,
     TTSCacheRepository,
@@ -28,6 +30,8 @@ from app.models import (
     ActionRequest,
     AgentRequest,
     AgentResponse,
+    AssistantRequest,
+    AssistantResponse,
     CreateGameRequest,
     GameResponse,
     HealthResponse,
@@ -58,7 +62,7 @@ from app.speakers import (
 )
 from app.tts_cache import TTSCache
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 
 def _read_audio(file: UploadFile, max_bytes: int) -> bytes:
@@ -76,6 +80,7 @@ def create_app(
     stt: STTClient | None = None,
     tts: TTSClient | None = None,
     speaker: SpeakerService | None = None,
+    assistant: AssistantService | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(
@@ -134,10 +139,19 @@ def create_app(
         tts=tts,
         tts_cache=tts_cache,
     )
+    assistant = assistant or AssistantService(
+        AssistantRepository(db),
+        settings,
+        llm=llm,
+        stt=stt,
+        tts=tts,
+        tts_cache=tts_cache,
+    )
 
     app = FastAPI(title="Kartonnen Madam agent", version=VERSION)
     app.state.settings = settings
     app.state.service = service
+    app.state.assistant = assistant
     app.state.db = db
     app.state.llm = llm
     app.state.stt = stt
@@ -188,6 +202,7 @@ def create_app(
             "health": "/v1/health",
             "docs": "/docs",
             "turn": "/v1/turn",
+            "assistant": "/v1/assistant",
             "speakers": "/v1/speakers",
         }
 
@@ -249,6 +264,55 @@ def create_app(
             "X-Madam-Transcript": quote(result.transcript, safe=""),
             "X-Madam-Reply": quote(result.reply, safe=""),
             "X-Madam-Game-Id": result.game_id or "",
+            "X-Madam-TTS-Cache": "hit" if result.tts_cached else "miss",
+            "Content-Disposition": 'inline; filename="reply.wav"',
+        }
+        return Response(
+            content=result.audio, media_type="audio/wav", headers=headers
+        )
+
+    @app.post(
+        "/v1/assistant",
+        response_model=AssistantResponse,
+        dependencies=auth,
+    )
+    def assistant_text(request: AssistantRequest) -> AssistantResponse:
+        return assistant.handle_text(
+            request.text,
+            session_id=request.session_id,
+            player_id=request.player_id,
+        )
+
+    @app.post("/v1/assistant/turn", dependencies=auth)
+    def assistant_turn(
+        file: UploadFile = File(...),
+        session_id: str | None = Form(default=None),
+        player_id: str | None = Form(default=None),
+        language: str | None = Form(default=None),
+    ) -> Response:
+        audio = _read_audio(file, settings.stt_max_upload_bytes)
+        try:
+            result = assistant.turn(
+                audio,
+                session_id=session_id,
+                player_id=player_id,
+                language=language,
+            )
+        except TurnUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except AudioValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except STTError as exc:
+            status = 422 if "no speech" in str(exc).lower() else 502
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        except TTSError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        headers = {
+            "X-Madam-Session-Id": result.session_id,
+            "X-Madam-Transcript": quote(result.transcript, safe=""),
+            "X-Madam-Reply": quote(result.reply, safe=""),
             "X-Madam-TTS-Cache": "hit" if result.tts_cached else "miss",
             "Content-Disposition": 'inline; filename="reply.wav"',
         }

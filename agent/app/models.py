@@ -44,6 +44,18 @@ class ActionResultResponse(BaseModel):
     state: dict[str, Any]
 
 
+class AssistantRequest(StrictModel):
+    text: str = Field(min_length=1, max_length=1000)
+    session_id: str | None = Field(default=None, max_length=64)
+    player_id: str | None = Field(default=None, max_length=60)
+
+
+class AssistantResponse(BaseModel):
+    session_id: str
+    reply: str
+    tool: str | None = None
+
+
 class AgentResponse(BaseModel):
     game_id: str | None
     reply: str

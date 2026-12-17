@@ -83,7 +83,21 @@ curl -sS -D /tmp/madam.headers \
 * Errors: `400` bad/empty WAV, `401` auth, `404` unknown game, `413` too large,
   `422` no speech, `502` provider failure, `503` STT/TTS not configured.
 
-### `/v1/speakers`
+### `/v1/assistant` and `/v1/assistant/turn`
+
+Separate general-assistant mode alongside the deterministic game:
+
+* `POST /v1/assistant` takes `{text, session_id?, player_id?}`.
+* `POST /v1/assistant/turn` takes a WAV and returns a WAV, with
+  `X-Madam-Session-Id`, `X-Madam-Transcript`, `X-Madam-Reply`, and TTS cache
+  headers.
+* Sessions and messages are persisted in SQLite (`assistant_sessions`,
+  `assistant_messages`); raw audio is not stored.
+* Deterministic first tools: time, date, help, repeat, stop.
+* General free-form questions use a short Dutch Groq chat prompt. No
+  side-effecting tools or game-state bypasses are allowed yet.
+* The Pi client uses `--mode assistant` or `MADAM_MODE=assistant`.
+
 
 ```bash
 # Enrollment (consent is mandatory and explicit)
@@ -223,4 +237,8 @@ At hobby scale the cloud bill is cents; hosting dominates.
   Pi env file mode 600, daily SQLite backup cron, host-hardening script:
   **mostly done** (2026-12-03).  Host UFW/sleep changes still need sudo; static
   DHCP reservations still need the router.
+* **Assistant mode** — persistent sessions, `/v1/assistant`,
+  `/v1/assistant/turn`, deterministic time/date/help/repeat and short Groq
+  chats; Pi `--mode assistant`: **done** (2026-12-17). Side-effecting tools,
+  streaming, and wake-word/VAD are later milestones.
 * **M7** — VPS migration (TLS, data copy, DNS).

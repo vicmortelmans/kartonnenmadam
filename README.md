@@ -24,7 +24,7 @@ GPIO27 and its LED on GPIO22; both are physically tested.
 | Power | new **5.1 V/2.5 A** supply; `throttled=0x0`, 45–46 °C under playback |
 | Audio routing | PipeWire default sink **and** source both point at the HAT |
 | Old software | `aiychatgpt` user service stopped + disabled; files kept |
-| Agent | **M0–M6 live** on `vicstp` `http://192.168.68.131:8787`; Groq `gpt-oss-20b` (quality 120b), deterministic word game, SQLite, Docker, Google Cloud STT `nl-BE` + Google Chirp3 TTS + `/v1/turn`, local speaker ID, Pi PTT client, rotated token/backups |
+| Agent | **M0–M6 + assistant mode live** on `vicstp` `http://192.168.68.131:8787`; Groq `gpt-oss-20b` (quality 120b), deterministic word game, SQLite, Docker, Google Cloud STT `nl-BE` + Google Chirp3 TTS + `/v1/turn` + `/v1/assistant`, local speaker ID, Pi PTT client, rotated token/backups |
 
 ## Quick start
 
@@ -79,7 +79,7 @@ and reply, and plays the returned WAV. The LED on **GPIO22** is lit while
 recording and playing. Do not use GPIO26 (HAT AUD_RST) or GPIO17 (HAT button)
 for the LED.
 
-## Agent (M0–M6) — live on the LAN
+## Agent (M0–M6 + assistant mode) — live on the LAN
 
 A text **and voice** agent is running on this workstation as a Docker
 container:
@@ -101,6 +101,9 @@ cd agent && docker compose ps
   switches to Whisper `whisper-large-v3`. Transcript/reply are
   percent-encoded in `X-Madam-*` headers; WAVs are cached under
   `agent/data/tts`.
+* Assistant: `POST /v1/assistant` (text) and `/v1/assistant/turn` (WAV in/out)
+  provide persistent sessions, time/date/help/repeat tools, and short Dutch
+  Groq chat replies. The Pi selects it with `--mode assistant`.
 * Speaker ID: local WeSpeaker VoxCeleb ResNet34 (256-D, model under
   `agent/models`, mounted at `/models`), enroll/identify/list/delete endpoints,
   explicit consent, no raw audio stored, threshold 0.80.

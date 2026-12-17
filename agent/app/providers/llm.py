@@ -37,6 +37,11 @@ class LLMClient(Protocol):
     def narrate(self, system: str, user: str) -> str:
         ...
 
+    def chat(
+        self, system: str, user: str, history: list[dict[str, str]] | None = None
+    ) -> str:
+        ...
+
 
 class GroqLLM:
     def __init__(self, settings: Settings):
@@ -140,4 +145,34 @@ class GroqLLM:
             raise LLMError(f"unexpected narration response: {data}") from exc
         if not isinstance(content, str) or not content.strip():
             raise LLMError("empty narration")
+        return content.strip()
+
+    def chat(
+        self, system: str, user: str, history: list[dict[str, str]] | None = None
+    ) -> str:
+        """Short, spoken-style general conversation without tool side effects."""
+        messages: list[dict[str, str]] = [
+            {"role": "system", "content": system}
+        ]
+        for item in (history or [])[-10:]:
+            role = str(item.get("role", ""))
+            text = str(item.get("text", "")).strip()
+            if role in {"user", "assistant"} and text:
+                messages.append({"role": role, "content": text})
+        messages.append({"role": "user", "content": user})
+        payload = {
+            "model": self.selected_model,
+            "messages": messages,
+            "temperature": 0.4,
+            "max_tokens": max(256, self.max_tokens),
+        }
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
+        data = self._post(payload)
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LLMError(f"unexpected chat response: {data}") from exc
+        if not isinstance(content, str) or not content.strip():
+            raise LLMError("empty chat response")
         return content.strip()

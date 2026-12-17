@@ -11,7 +11,9 @@ Examples
   export MADAM_BASE_URL=http://192.168.68.131:8787
   export MADAM_DEVICE_TOKEN=...
   ./madam_client.py --new-game --players Vic
-  ./madam_client.py                     # button loop
+  ./madam_client.py                     # game button loop
+  ./madam_client.py --mode assistant    # general assistant button loop
+  ./madam_client.py --mode assistant --text "help"
   ./madam_client.py --file /tmp/status.wav   # no button, test upload/playback
   ./madam_client.py --text status        # text-only agent call
 """
@@ -351,12 +353,111 @@ def text_mode(
     print(f"madam: {body['reply']}")
 
 
+def resolve_session(base_url: str, args) -> str:
+    if args.session_id:
+        session_id = args.session_id
+    elif args.new_session:
+        session_id = ""
+    else:
+        session_id = str(load_state().get("session_id", ""))
+    if args.session_id or args.new_session:
+        state = load_state()
+        state.update({"base_url": base_url, "session_id": session_id})
+        save_state(state)
+    return session_id
+
+
+def assistant_text(
+    base_url: str, token: str, text: str, session_id: str, player_id: str
+) -> None:
+    response = requests.post(
+        f"{base_url}/v1/assistant",
+        headers={**api_headers(token), "Content-Type": "application/json"},
+        json={"text": text, "session_id": session_id or None,
+              "player_id": player_id},
+        timeout=60,
+    )
+    if response.status_code != 200:
+        print(
+            f"assistant failed ({response.status_code}): "
+            f"{error_detail(response)}"
+        )
+        return
+    body = response.json()
+    print(f"madam: {body['reply']}")
+    if body.get("session_id"):
+        state = load_state()
+        state.update(
+            {
+                "base_url": base_url,
+                "session_id": body["session_id"],
+                "player_id": player_id,
+            }
+        )
+        save_state(state)
+
+
+def assistant_turn(
+    base_url: str,
+    token: str,
+    audio_path: str,
+    session_id: str,
+    player_id: str,
+    args,
+) -> None:
+    print(f"sending {audio_path} …")
+    with open(audio_path, "rb") as handle:
+        response = requests.post(
+            f"{base_url}/v1/assistant/turn",
+            headers=api_headers(token),
+            files={"file": ("turn.wav", handle, "audio/wav")},
+            data={"session_id": session_id or None, "player_id": player_id},
+            timeout=120,
+        )
+    if response.status_code != 200:
+        print(
+            f"assistant turn failed ({response.status_code}): "
+            f"{error_detail(response)}"
+        )
+        return
+    transcript = unquote(response.headers.get("X-Madam-Transcript", ""))
+    reply = unquote(response.headers.get("X-Madam-Reply", ""))
+    returned_session = response.headers.get("X-Madam-Session-Id", "")
+    cache = response.headers.get("X-Madam-TTS-Cache", "")
+    print(f"heard: {transcript!r}")
+    print(f"madam: {reply}")
+    if cache:
+        print(f"(TTS cache: {cache})")
+    if returned_session:
+        state = load_state()
+        state.update(
+            {
+                "base_url": base_url,
+                "session_id": returned_session,
+                "player_id": player_id,
+            }
+        )
+        save_state(state)
+    path = tempfile.NamedTemporaryFile(
+        prefix="madam-reply-", suffix=".wav", delete=False
+    ).name
+    Path(path).write_bytes(response.content)
+    print(f"reply audio: {path}")
+    play_wav(path, args)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--base-url", default=env("MADAM_BASE_URL", DEFAULT_BASE_URL)
     )
     parser.add_argument("--token", default=env("MADAM_DEVICE_TOKEN"))
+    parser.add_argument(
+        "--mode", choices=("game", "assistant"),
+        default=env("MADAM_MODE", "game"),
+    )
+    parser.add_argument("--session-id", default="")
+    parser.add_argument("--new-session", action="store_true")
     parser.add_argument("--player-id", default=env("MADAM_PLAYER_ID", "p1"))
     parser.add_argument("--game-id", default="")
     parser.add_argument("--new-game", action="store_true")
@@ -390,7 +491,7 @@ def main() -> int:
         "--record-seconds", type=float, help="fixed-length record once"
     )
     parser.add_argument(
-        "--text", help="send text to /v1/agent instead of audio"
+        "--text", help="send text once (game agent or assistant mode)"
     )
     parser.add_argument(
         "--once", action="store_true", help="one button turn, then exit"
@@ -405,6 +506,47 @@ def main() -> int:
         print("MADAM_DEVICE_TOKEN (or --token) is required", file=sys.stderr)
         return 2
     base_url = args.base_url.rstrip("/")
+    if args.mode == "assistant":
+        session_id = resolve_session(base_url, args)
+        if args.text:
+            assistant_text(
+                base_url, args.token, args.text, session_id, args.player_id
+            )
+            return 0
+        if args.file:
+            assistant_turn(
+                base_url, args.token, args.file, session_id,
+                args.player_id, args
+            )
+            return 0
+        if args.record_seconds:
+            path = tempfile.NamedTemporaryFile(
+                prefix="madam-turn-", suffix=".wav", delete=False
+            ).name
+            record_fixed(path, args.record_seconds, args)
+            assistant_turn(
+                base_url, args.token, path, session_id,
+                args.player_id, args
+            )
+            return 0
+        path = tempfile.NamedTemporaryFile(
+            prefix="madam-turn-", suffix=".wav", delete=False
+        ).name
+        while True:
+            try:
+                recorded = record_button(path, args.button_pin, args)
+                if recorded is not None:
+                    assistant_turn(
+                        base_url, args.token, path, session_id,
+                        args.player_id, args
+                    )
+                    session_id = str(load_state().get("session_id", ""))
+                    if args.once:
+                        return 0
+            except KeyboardInterrupt:
+                print("\nstopped")
+                return 0
+
     try:
         game_id = resolve_game(base_url, args.token, args)
     except RuntimeError as exc:

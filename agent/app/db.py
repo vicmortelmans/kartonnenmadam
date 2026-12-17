@@ -92,6 +92,21 @@ CREATE TABLE IF NOT EXISTS rules_versions (
     UNIQUE (game_type, version)
 );
 
+CREATE TABLE IF NOT EXISTS assistant_sessions (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS assistant_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES assistant_sessions(id)
+);
+
 CREATE TABLE IF NOT EXISTS tts_cache (
     hash TEXT PRIMARY KEY,
     text TEXT NOT NULL,
@@ -230,6 +245,53 @@ class GameRepository:
                     "DO UPDATE SET score = excluded.score",
                     (game_id, player["id"], int(player.get("score", 0))),
                 )
+
+
+class AssistantRepository:
+    """Persistent conversation sessions and messages for the general agent."""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def get_or_create(self, session_id: str | None = None) -> str:
+        import uuid
+
+        session_id = session_id or uuid.uuid4().hex[:16]
+        now = utcnow()
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO assistant_sessions "
+                "(id, created_at, updated_at) VALUES (?, ?, ?)",
+                (session_id, now, now),
+            )
+            conn.execute(
+                "UPDATE assistant_sessions SET updated_at = ? WHERE id = ?",
+                (now, session_id),
+            )
+        return session_id
+
+    def history(
+        self, session_id: str, limit: int = 8
+    ) -> list[dict[str, str]]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT role, text FROM assistant_messages "
+                "WHERE session_id = ? ORDER BY id DESC LIMIT ?",
+                (session_id, max(1, limit)),
+            ).fetchall()
+        return [dict(row) for row in reversed(rows)]
+
+    def append(self, session_id: str, role: str, text: str) -> None:
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT INTO assistant_messages "
+                "(session_id, role, text, created_at) VALUES (?, ?, ?, ?)",
+                (session_id, role, text, utcnow()),
+            )
+            conn.execute(
+                "UPDATE assistant_sessions SET updated_at = ? WHERE id = ?",
+                (utcnow(), session_id),
+            )
 
 
 class TTSCacheRepository:

@@ -75,6 +75,36 @@ curl -sS -D /tmp/madam.headers \
 
 Text commands: a single word submits; `pas`, `status`, `stop`/`einde`, `help`.
 
+## General assistant mode
+
+`POST /v1/assistant` and `POST /v1/assistant/turn` add a separate conversational
+assistant without changing the game:
+
+```bash
+curl -s -X POST http://127.0.0.1:8787/v1/assistant \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"text":"Hoe laat is het?"}'
+
+# Voice in / voice out; session id is returned in X-Madam-Session-Id.
+curl -sS -D /tmp/as.headers \
+  -H "Authorization: Bearer $TOKEN" \
+  -F file=@turn.wav \
+  -o /tmp/as-reply.wav \
+  http://127.0.0.1:8787/v1/assistant/turn
+```
+
+The first version supports persistent sessions, deterministic time/date/help/
+repeat tools, and short Dutch Groq chat replies. It deliberately does not bypass
+the deterministic game or execute side-effecting tools yet. Sessions/messages
+are stored in SQLite; raw audio is not stored by the assistant endpoints.
+
+The Pi client selects it with `--mode assistant` (or `MADAM_MODE=assistant`):
+
+```bash
+/home/vic/km/madam_client.py --mode assistant --text "Hoe laat is het?"
+/home/vic/km/madam_client.py --mode assistant           # button loop
+```
+
 ## Word game rules
 
 * Players agree on a subject (bundled: `dieren`, `fruit`, `landen`, `beroepen`).
