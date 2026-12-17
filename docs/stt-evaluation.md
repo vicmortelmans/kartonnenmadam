@@ -242,6 +242,48 @@ Implications:
 * Do not use synthetic TTS prompts for human lexical evaluation; use a visual
   list plus the physical button.
 
+## Model bake-off on the real human matrix (2026-12-07)
+
+The same baseline/60 cm/muffle/noise captures were sent to three providers. All
+used the production peak normalization. Google V2 has no `nl-BE` support for
+`latest_short`, so its column uses `nl-NL`.
+
+| Condition | Google V1 (current) | Google V2 `latest_short` | OpenAI `gpt-4o-transcribe` |
+|---|---:|---:|---:|
+| Baseline | **17/18 (94.4%)** | 15/18 (83.3%) | **17/18 (94.4%)** |
+| 60 cm | **13/18 (72.2%)** | 10/18 (55.6%) | 11/18 (61.1%) |
+| Muffle | 15/18 (83.3%) | 14/18 (77.8%) | 15/18 (83.3%) |
+| Noise | 11/18 (61.1%) | 10/18 (55.6%) | **14/18 (77.8%)** |
+| No-speech FP | **0/2** | **0/2** | **2/2** |
+
+OpenAI was run with the short prompt
+`Nederlandse woorden: status, pas, stop, help, aap, beer, hond, poes, uil, zebra.`
+It recovered all nine baseline words, including `uil`, but it echoed the prompt
+on both negative clips. Without that prompt, OpenAI drifted into other languages
+(“stop” → Russian, “poes” → “Us”), so a language anchor is required.
+
+Google V2 is not the answer for this locale: `nl-BE` is unsupported for the
+available short/long models, and the `nl-NL` result was worse than V1 on three
+of four conditions.
+
+Approximate monthly cost at 200 minutes of audio:
+
+* Google V1: roughly $2–4/month after the free allowance.
+* OpenAI `gpt-4o-transcribe`: roughly $1–2/month.
+* The test API usage is negligible.
+
+Cost is not the deciding factor. Accuracy and no-speech behavior are.
+
+Decision: **keep Google V1 as production**. OpenAI is only a possible
+experimental fallback if a real VAD/no-speech gate is added; Google V2 is not
+recommended for this project. The lab adapters support all three without
+touching the production `/v1/turn` path.
+
+The OpenAI key is read from
+`/home/vic/.config/madam/openai.key` (mode 600) or `OPENAI_API_KEY`; neither is
+kept in the repository. Remove or revoke the key after experimentation if it is
+no longer needed.
+
 ## Decision gates
 
 Normal use at about 30 cm in a quiet room:

@@ -35,6 +35,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
 import wave
@@ -463,6 +464,134 @@ def _local_transcribe(path: Path, model: str, language: str) -> str:
     return " ".join(segment.text.strip() for segment in segments).strip()
 
 
+def _google_v2_transcribe(
+    path: Path, prompt: str, language: str, model: str = ""
+) -> str:
+    setup_agent_env()
+    try:
+        from google.cloud import speech_v2
+    except ImportError as exc:
+        raise RuntimeError("google-cloud-speech v2 is not installed") from exc
+    credential = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "")
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
+    if not project and credential and Path(credential).is_file():
+        try:
+            project = json.loads(Path(credential).read_text()).get(
+                "project_id", ""
+            )
+        except (OSError, ValueError):
+            project = ""
+    if not project:
+        try:
+            import google.auth
+
+            _credentials, project = google.auth.default()
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"cannot determine Google project: {exc}") from exc
+    fd, temp_name = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
+    temp_path = Path(temp_name)
+    try:
+        run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(path), "-af", "apad=pad_dur=1.0",
+                "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
+                str(temp_path),
+            ]
+        )
+        with wave.open(str(temp_path), "rb") as handle:
+            frames = handle.readframes(handle.getnframes())
+    finally:
+        temp_path.unlink(missing_ok=True)
+    client = speech_v2.SpeechClient()
+    recognizer = f"projects/{project}/locations/global/recognizers/_"
+    config = speech_v2.RecognitionConfig(
+        explicit_decoding_config=speech_v2.ExplicitDecodingConfig(
+            encoding=speech_v2.ExplicitDecodingConfig.AudioEncoding.LINEAR16,
+            sample_rate_hertz=16000,
+            audio_channel_count=1,
+        ),
+        language_codes=[language or "nl-BE"],
+        model=model or "latest_short",
+    )
+    try:
+        response = client.recognize(
+            request=speech_v2.RecognizeRequest(
+                recognizer=recognizer,
+                config=config,
+                content=frames,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"Google STT v2 failed: {exc}") from exc
+    return " ".join(
+        result.alternatives[0].transcript.strip()
+        for result in response.results
+        if result.alternatives
+    ).strip()
+
+
+def _openai_transcribe(
+    path: Path, model: str, prompt: str, language: str
+) -> str:
+    import httpx
+
+    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not key:
+        key_file = Path(
+            os.environ.get(
+                "OPENAI_API_KEY_FILE", "/home/vic/.config/madam/openai.key"
+            )
+        )
+        try:
+            key = key_file.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise RuntimeError(f"OpenAI key file unavailable: {exc}") from exc
+    if not key:
+        raise RuntimeError("OpenAI API key is empty")
+    data = {
+        "model": model or "gpt-4o-transcribe",
+        "language": (language or "nl").split("-")[0].lower(),
+        "response_format": "json",
+    }
+    if prompt:
+        data["prompt"] = prompt[:2000]
+    headers = {"Authorization": f"Bearer {key}"}
+    files = {"file": (path.name, path.read_bytes(), "audio/wav")}
+    last: Exception | None = None
+    for attempt in (1, 2, 3):
+        try:
+            with httpx.Client(timeout=60.0) as client:
+                response = client.post(
+                    "https://api.openai.com/v1/audio/transcriptions",
+                    headers=headers,
+                    data=data,
+                    files=files,
+                )
+            if response.status_code in {429, 500, 502, 503, 504}:
+                last = RuntimeError(
+                    f"OpenAI HTTP {response.status_code}: "
+                    f"{response.text[:200]}"
+                )
+                if attempt < 3:
+                    time.sleep(2.0 * attempt)
+                    continue
+            if response.status_code >= 400:
+                raise RuntimeError(
+                    f"OpenAI HTTP {response.status_code}: {response.text[:200]}"
+                )
+            return str(response.json().get("text", "")).strip()
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if attempt < 3:
+                time.sleep(2.0 * attempt)
+                continue
+            break
+    raise RuntimeError(f"OpenAI transcription failed: {last}")
+
+
+
 def _transcribe_file(
     path: Path, provider: str, model: str, prompt: str,
     language: str, temperature: float,
@@ -471,6 +600,10 @@ def _transcribe_file(
         return _groq_transcribe(path, model, prompt, language, temperature)
     if provider == "google":
         return _google_transcribe(path, prompt, language, model)
+    if provider == "google-v2":
+        return _google_v2_transcribe(path, prompt, language, model)
+    if provider == "openai":
+        return _openai_transcribe(path, model, prompt, language)
     if provider == "local":
         return _local_transcribe(path, model, language)
     raise RuntimeError(f"unknown provider: {provider}")
@@ -907,7 +1040,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     transcribe.add_argument("--out", default=str(DEFAULT_OUT))
     transcribe.add_argument(
-        "--provider", choices=("groq", "google", "local"), default="groq"
+        "--provider",
+        choices=("groq", "google", "google-v2", "openai", "local"),
+        default="groq",
     )
     transcribe.add_argument(
         "--models", default="", help="comma-separated model names"

@@ -27,6 +27,10 @@ DEFAULT_PROMPT = (
 def transcribe(path: Path, provider: str, model: str, prompt: str, language: str):
     if provider == "google":
         return stt_lab._google_transcribe(path, prompt, language)
+    if provider == "google-v2":
+        return stt_lab._google_v2_transcribe(path, prompt, language, model)
+    if provider == "openai":
+        return stt_lab._openai_transcribe(path, model, prompt, language)
     return stt_lab._groq_transcribe(
         path, model or "whisper-large-v3", prompt, language, 0.0
     )
@@ -35,13 +39,24 @@ def transcribe(path: Path, provider: str, model: str, prompt: str, language: str
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dir", required=True)
-    parser.add_argument("--provider", choices=("google", "groq"), default="google")
-    parser.add_argument("--model", default="whisper-large-v3")
+    parser.add_argument(
+        "--provider",
+        choices=("google", "google-v2", "openai", "groq"),
+        default="google",
+    )
+    parser.add_argument("--model", default="")
     parser.add_argument("--language", default="nl-BE")
     parser.add_argument("--prompt", default=DEFAULT_PROMPT)
     parser.add_argument("--no-prompt", action="store_true")
     parser.add_argument("--no-normalize", action="store_true")
     args = parser.parse_args()
+    if not args.model:
+        args.model = {
+            "google": "google-v1",
+            "google-v2": "latest_short",
+            "openai": "gpt-4o-transcribe",
+            "groq": "whisper-large-v3",
+        }[args.provider]
     out = Path(args.dir).resolve()
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     prompt = "" if args.no_prompt else args.prompt
