@@ -80,7 +80,11 @@ class GroqLLM:
                     if attempt == 1:
                         time.sleep(0.7)
                         continue
-                response.raise_for_status()
+                if response.status_code >= 400:
+                    raise LLMError(
+                        f"LLM HTTP {response.status_code}: "
+                        f"{response.text[:500]}"
+                    )
                 return response.json()
             except httpx.HTTPError as exc:
                 last_error = exc
@@ -165,6 +169,7 @@ class GroqLLM:
             "messages": messages,
             "temperature": 0.4,
             "max_tokens": max(256, self.max_tokens),
+            "tool_choice": "none",
         }
         if self.reasoning_effort:
             payload["reasoning_effort"] = self.reasoning_effort

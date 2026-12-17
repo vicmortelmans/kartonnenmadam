@@ -34,6 +34,11 @@ from app.web import WEB_TOOLS, WebClient, WebError
 
 logger = logging.getLogger(__name__)
 
+KNOWN_FEEDS = {
+    "de morgen": "www.demorgen.be",
+    "kranten morgen": "www.demorgen.be",
+}
+
 ASSISTANT_SYSTEM = """Je bent Kartonnen Madam, een Nederlandse stemassistent.
 Antwoord in 1 of 2 korte, gesproken zinnen. Gebruik geen markdown, tabellen,
 URL's of opsommingen. Verzin geen feiten; als je iets niet zeker weet, zeg dat
@@ -297,6 +302,45 @@ class AssistantService:
             raise WebError("geen zoekopdracht")
         return self._search_context(query)
 
+    def _feed_context(
+        self, decision, clean: str = ""
+    ) -> tuple[str, list[dict[str, str]], str]:
+        arguments = getattr(decision, "arguments", {}) or {}
+        url = str(arguments.get("url", ""))
+        try:
+            from urllib.parse import urlsplit
+
+            host = urlsplit(url).hostname or ""
+        except Exception:  # noqa: BLE001
+            host = ""
+        if not host:
+            lower = (clean or "").lower()
+            for name, known_host in KNOWN_FEEDS.items():
+                if name in lower:
+                    host = known_host
+                    break
+        if not host:
+            raise WebError("geen feedhost")
+        for path in ("/rss.xml", "/feed", "/rss"):
+            try:
+                page = self.web.fetch(
+                    f"https://{host}{path}", self.settings.fetch_max_chars
+                )
+            except WebError:
+                continue
+            context = f"Feed: {page.title}\nURL: {page.url}\n\n{page.text}"
+            sources = [{"title": page.title, "url": page.url}]
+            for block in page.text.split("\n\n")[:3]:
+                item_title = block.split("\n", 1)[0].strip()
+                if item_title and item_title != page.title:
+                    sources.append({"title": item_title, "url": page.url})
+            return (
+                context,
+                sources,
+                "tool:web_feed",
+            )
+        raise WebError("geen leesbare feed gevonden")
+
     def handle_text(
         self,
         text: str,
@@ -306,6 +350,9 @@ class AssistantService:
         del player_id  # reserved for future per-player memory/tools
         session = self.repo.get_or_create(session_id)
         clean = text.strip()
+        clean = re.sub(
+            r"\bkranten\s+morgen\b", "De Morgen", clean, flags=re.IGNORECASE
+        )
         if not clean:
             return AssistantResponse(
                 session_id=session,
@@ -367,12 +414,20 @@ class AssistantService:
                             logger.warning(
                                 "web fallback failed: %s", fallback_exc
                             )
-                            reply = (
-                                "De website blokkeert automatisch uitlezen "
-                                "en de zoekfallback lukte niet. "
-                                "Probeer een andere bron of URL."
-                            )
-                            tool = "tool:web_fallback_failed"
+                            try:
+                                context, sources, tool = self._feed_context(
+                                    decision, clean
+                                )
+                            except WebError as feed_exc:
+                                logger.warning(
+                                    "feed fallback failed: %s", feed_exc
+                                )
+                                reply = (
+                                    "De website blokkeert automatisch uitlezen "
+                                    "en ook de zoek-/feedfallback lukte niet. "
+                                    "Probeer een andere bron of URL."
+                                )
+                                tool = "tool:web_fallback_failed"
                     if context:
                         try:
                             prompt = (
@@ -384,11 +439,24 @@ class AssistantService:
                                 prompt,
                                 history,
                             )
-                        except Exception:  # noqa: BLE001 - use web fallback
-                            reply = (
-                                "Ik vond bronnen, maar kon ze nu niet "
-                                "samenvatten. Probeer het nog eens."
-                            )
+                        except Exception as exc:  # noqa: BLE001
+                            logger.warning("web summary failed: %s", exc)
+                            if sources:
+                                titles = "; ".join(
+                                    source.get("title", "")
+                                    for source in sources[:3]
+                                )
+                                reply = (
+                                    "De pagina kon ik niet goed samenvatten. "
+                                    f"De meest relevante koppen die ik vond: "
+                                    f"{titles}."
+                                )
+                                tool = "tool:web_sources"
+                            else:
+                                reply = (
+                                    "Ik vond bronnen, maar kon ze nu niet "
+                                    "samenvatten. Probeer het nog eens."
+                                )
             if reply is None:
                 try:
                     reply = self.llm.chat(
@@ -435,6 +503,7 @@ class AssistantService:
             tool in {
                 "tool:web_search",
                 "tool:web_search_fallback",
+                "tool:web_feed",
                 "tool:fetch_page",
             }
             and sources

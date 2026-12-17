@@ -13,6 +13,7 @@ import re
 import socket
 import threading
 import time
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -86,7 +87,21 @@ WEB_TOOLS: list[dict[str, Any]] = [
     },
 ]
 
-_ALLOWED_TYPES = ("text/html", "application/xhtml+xml", "text/plain")
+_ALLOWED_TYPES = (
+    "text/html",
+    "application/xhtml+xml",
+    "text/plain",
+    "application/rss+xml",
+    "application/atom+xml",
+    "application/xml",
+    "text/xml",
+)
+_FEED_TYPES = {
+    "application/rss+xml",
+    "application/atom+xml",
+    "application/xml",
+    "text/xml",
+}
 
 
 def _strip_html(value: str) -> str:
@@ -134,6 +149,51 @@ def _validate_public_url(url: str) -> None:
             raise WebError("lokale of private adressen zijn niet toegestaan")
 
 
+def _parse_feed(payload: bytes, url: str, cap: int) -> "PageContent":
+    try:
+        root = ET.fromstring(payload)
+    except ET.ParseError as exc:
+        raise WebError("ongeldige RSS/Atom-feed") from exc
+
+    def local(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1].lower()
+
+    channel_title = ""
+    items: list[ET.Element] = []
+    for element in root.iter():
+        name = local(element.tag)
+        if name in {"item", "entry"}:
+            items.append(element)
+        elif name == "title" and not channel_title:
+            channel_title = _strip_html(element.text or "")
+    lines: list[str] = []
+    for item in items[:15]:
+        title = ""
+        link = ""
+        summary = ""
+        published = ""
+        for child in item:
+            name = local(child.tag)
+            if name == "title":
+                title = _strip_html(child.text or "")
+            elif name == "link":
+                link = (child.text or child.attrib.get("href", "")).strip()
+            elif name in {"description", "summary", "content"}:
+                summary = _strip_html(child.text or "")[:300]
+            elif name in {"pubdate", "published", "updated"}:
+                published = (child.text or "").strip()
+        if title:
+            lines.append(
+                f"{title}\n{published}\n{link}\n{summary}".strip()
+            )
+    text = "\n\n".join(lines).strip()[:cap]
+    if not text:
+        raise WebError("geen leesbare feeditems gevonden")
+    return PageContent(
+        url=url,
+        title=channel_title or url,
+        text=text,
+    )
 class WebClient:
     def __init__(self, settings: Settings):
         self.search_url = settings.search_url
@@ -267,6 +327,10 @@ class WebClient:
             return cached
         final_url, payload, content_type = self._request_limited(url)
         raw = payload.decode("utf-8", "replace")
+        if content_type in _FEED_TYPES:
+            page = _parse_feed(payload, final_url, cap)
+            self._cache_put(key, page)
+            return page
         title = ""
         text = ""
         if content_type == "text/plain":
@@ -299,6 +363,14 @@ class WebClient:
         text = re.sub(r"\s+", " ", text).strip()[:cap]
         if not text:
             raise WebError("geen leesbare tekst gevonden")
+        title_lower = (title or "").lower()
+        final_host = (urlsplit(final_url).hostname or "").lower()
+        if (
+            final_host.endswith("dpgmedia.be")
+            or "privacy gate" in title_lower
+            or (len(text) < 200 and "privacy" in text.lower())
+        ):
+            raise WebError("pagina vraagt privacytoestemming")
         page = PageContent(url=final_url, title=title or final_url, text=text)
         self._cache_put(key, page)
         return page

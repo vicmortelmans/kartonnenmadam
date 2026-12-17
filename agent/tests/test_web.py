@@ -3,9 +3,23 @@ import pytest
 from app.web import (
     SearchResult,
     WebError,
+    _parse_feed,
     _strip_html,
     _validate_public_url,
 )
+
+
+def test_parse_feed_extracts_items():
+    payload = b"""<?xml version="1.0"?>
+    <rss><channel><title>De Morgen</title><item>
+      <title>Een artikel</title><link>https://example.org/a</link>
+      <description>Korte samenvatting.</description>
+      <pubDate>Mon, 01 Jan 2026 10:00:00 GMT</pubDate>
+    </item></channel></rss>"""
+    page = _parse_feed(payload, "https://example.org/rss.xml", 2000)
+    assert page.title == "De Morgen"
+    assert "Een artikel" in page.text
+    assert "Korte samenvatting" in page.text
 
 
 def test_strip_html_removes_scripts_and_tags():
