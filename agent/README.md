@@ -94,13 +94,11 @@ curl -sS -D /tmp/as.headers \
 ```
 
 The first version supports persistent sessions, deterministic time/date/help/
-repeat tools, short Dutch Groq chat replies, and read-only web search/page
-fetches through the local SearXNG service. It deliberately does not bypass the
-deterministic game or execute side-effecting tools yet. Sessions/messages are
-stored in SQLite; raw audio is not stored by the assistant endpoints.
-`MADAM_SEARCH_URL` defaults to the host SearXNG endpoint; fetched pages are
-bounded, public-only, extracted to text, cached briefly, and treated as
-untrusted data.
+repeat tools, short Dutch Groq chat replies, read-only web search/page fetches
+through the local SearXNG service, and bounded declarative skills. Skills live
+in the `/workspace/skills` volume (`drafts/`, `active/`, audit log), are created
+as drafts, and require a separate explicit activation. They are never imported
+or executed as Python. A text/web review UI is deferred.
 
 The Pi client selects it with `--mode assistant` (or `MADAM_MODE=assistant`):
 

@@ -8,3 +8,4 @@ data/backups/
 models/
 secrets/
 .env
+workspace/

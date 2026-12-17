@@ -56,6 +56,7 @@ from app.service import (
     GameService,
     TurnUnavailable,
 )
+from app.skills import SkillStore
 from app.speakers import (
     ConsentRequired,
     SpeakerService,
@@ -84,6 +85,7 @@ def create_app(
     speaker: SpeakerService | None = None,
     assistant: AssistantService | None = None,
     web: WebClient | None = None,
+    skills: SkillStore | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(
@@ -136,6 +138,13 @@ def create_app(
             )
     if web is None and settings.web_enabled:
         web = WebClient(settings)
+    if skills is None and settings.skills_enabled:
+        try:
+            skills = SkillStore(settings.skill_dir)
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).warning(
+                "skills disabled: %s", exc
+            )
     service = GameService(
         GameRepository(db),
         settings,
@@ -152,6 +161,7 @@ def create_app(
         tts=tts,
         tts_cache=tts_cache,
         web=web,
+        skills=skills,
     )
 
     app = FastAPI(title="Kartonnen Madam agent", version=VERSION)
@@ -159,6 +169,7 @@ def create_app(
     app.state.service = service
     app.state.assistant = assistant
     app.state.web = web
+    app.state.skills = skills
     app.state.db = db
     app.state.llm = llm
     app.state.stt = stt

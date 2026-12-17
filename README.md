@@ -104,7 +104,8 @@ cd agent && docker compose ps
 * Assistant: `POST /v1/assistant` (text) and `/v1/assistant/turn` (WAV in/out)
   provide persistent sessions, time/date/help/repeat tools, short Dutch Groq
   chat replies, and read-only SearXNG web search/page fetching via the local
-  service. The Pi selects it with `--mode assistant`.
+  service. A scoped `/workspace/skills` store supports declarative drafts,
+  activation, and an audit log. The Pi selects it with `--mode assistant`.
 * Speaker ID: local WeSpeaker VoxCeleb ResNet34 (256-D, model under
   `agent/models`, mounted at `/models`), enroll/identify/list/delete endpoints,
   explicit consent, no raw audio stored, threshold 0.80.
@@ -129,6 +130,7 @@ docs/voice-assistant-plan.md   STT/LLM/TTS architecture, services, costs, phases
 docs/agent-architecture.md     agent deployment, Groq policy, milestones
 docs/stt-evaluation.md         host STT lab: fixtures, acoustic variants, scoring
 docs/demo.md                  demo walkthrough: text, voice, game, barge-in
+docs/skills.md                bounded skill workspace and draft→active lifecycle
 docs/word-game.md              last-letter word game rules and API
 tools/pi.py               run a command on the Pi over SSH (paramiko)
 tools/hw_check.py         hardware self-test, runs on the Pi (HAT defaults)

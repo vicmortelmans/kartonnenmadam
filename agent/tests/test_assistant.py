@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.main import create_app
 from app.providers.llm import ToolCall
+from app.skills import SkillStore
 from app.web import PageContent, SearchResult
 
 
@@ -78,6 +79,23 @@ class FakeWebLLM(FakeChatLLM):
         return self.decision
 
 
+class FakeSkillLLM(FakeChatLLM):
+    def __init__(self):
+        super().__init__()
+        self.decision = ToolCall(
+            "create_skill_draft",
+            {
+                "title": "Ochtendbriefing",
+                "description": "Korte briefing.",
+                "instructions": "Noem tijd en datum.",
+                "triggers": ["ochtend"],
+            },
+        )
+
+    def decide(self, system, user, tools):
+        return self.decision
+
+
 def wav_bytes():
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as handle:
@@ -88,13 +106,14 @@ def wav_bytes():
     return buffer.getvalue()
 
 
-def make_client(settings, llm, stt=None, tts=None, web=None):
+def make_client(settings, llm, stt=None, tts=None, web=None, skills=None):
     app = create_app(
         replace(settings, llm_api_key="fake-key", llm_narrate=False),
         llm=llm,
         stt=stt,
         tts=tts,
         web=web,
+        skills=skills,
     )
     return TestClient(app), {"Authorization": "Bearer test-token"}
 
@@ -210,3 +229,31 @@ def test_assistant_web_denial_is_replaced_with_sources(settings):
     body = response.json()
     assert "webtoegang" in body["reply"]
     assert body["sources"]
+
+
+def test_assistant_creates_and_activates_skills(settings, tmp_path):
+    fake = FakeSkillLLM()
+    store = SkillStore(str(tmp_path / "skills"))
+    client, headers = make_client(settings, fake, skills=store)
+    created = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={"text": "Leer een nieuwe vaardigheid: ochtendbriefing."},
+    )
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["tool"] == "tool:create_skill_draft"
+    drafts = store.list("draft")
+    assert len(drafts) == 1
+    slug = drafts[0].slug
+    assert slug in body["reply"]
+
+    fake.decision = ToolCall("activate_skill", {"slug": slug})
+    activated = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={"text": f"Activeer skill {slug}."},
+    )
+    assert activated.status_code == 200, activated.text
+    assert activated.json()["tool"] == "tool:activate_skill"
+    assert store.list("active")

@@ -101,6 +101,19 @@ Separate general-assistant mode alongside the deterministic game:
   side-effecting tools or game-state bypasses are allowed yet.
 * The Pi client uses `--mode assistant` or `MADAM_MODE=assistant`.
 
+### Skills workspace
+
+* Declarative skills live under the mounted `/workspace/skills` volume:
+  `drafts/<slug>/`, `active/<slug>/`, and `audit.jsonl`.
+* The assistant can list skills, create a draft, and activate it on explicit
+  request. Active skill instructions are added to the assistant system prompt.
+* A triggered active skill is routed through the model without an unnecessary
+  web search.
+* No Python is imported or executed. The store enforces a path jail, bounded
+  fields, generated slugs and an audit log.
+* A text/web review UI and executable/MCP skills are later work; voice
+  activation is the current approval mechanism.
+
 
 ```bash
 # Enrollment (consent is mandatory and explicit)

@@ -58,6 +58,8 @@ class Settings:
         "KartonnenMadam/0.4 (+https://github.com/vic/kartonnenmadam)"
     )
 
+    skill_dir: str = ""
+
     speaker_model_path: str = (
         "models/wespeaker_en_voxceleb_resnet34.onnx"
     )
@@ -142,6 +144,7 @@ class Settings:
                 "MADAM_WEB_USER_AGENT",
                 "KartonnenMadam/0.4 (+https://github.com/vic/kartonnenmadam)",
             ),
+            skill_dir=os.environ.get("MADAM_SKILL_DIR", ""),
             speaker_model_path=os.environ.get(
                 "SPEAKER_MODEL_PATH",
                 "models/wespeaker_en_voxceleb_resnet34.onnx",
@@ -190,4 +193,8 @@ class Settings:
     @property
     def web_enabled(self) -> bool:
         return bool(self.search_url)
+
+    @property
+    def skills_enabled(self) -> bool:
+        return bool(self.skill_dir)
 

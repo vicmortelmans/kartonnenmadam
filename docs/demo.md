@@ -54,6 +54,22 @@ source names. Press the button during the reply to interrupt it.
 Hold, say a word, release. The deterministic game still owns legality and
 scores.
 
+## 4. Teach a skill
+
+The first version supports declarative text skills. They are saved in
+`/workspace/skills`; a draft is not active until explicitly activated.
+
+```text
+“Welke vaardigheden heb je?”
+“Leer een nieuwe vaardigheid: maak een ochtendbriefing met tijd, datum en een korte groet.”
+“Activeer skill ochtendbriefing.”
+“Doe de ochtendbriefing.”
+```
+
+The agent writes `skill.json` and `SKILL.md` under `drafts/`, then moves the
+skill to `active/` after activation. It does not execute Python code. See
+`docs/skills.md` for the workspace, audit log and boundaries.
+
 ## 5. Barge-in
 
 Start a longer spoken reply, then press the arcade button while it is playing.

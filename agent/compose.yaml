@@ -9,6 +9,7 @@ services:
       - .env
     volumes:
       - ./data:/data
+      - ./workspace:/workspace
       - ./secrets:/secrets:ro
       - ./models:/models:ro
     healthcheck:
