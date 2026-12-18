@@ -100,8 +100,13 @@ Separate general-assistant mode alongside the deterministic game:
   direct fetching (e.g. 403 or a DPG consent gate), the assistant falls back
   to a site/search lookup or the site's RSS/Atom feed and reports the retrieved
   headlines rather than claiming it has no web.
-* General free-form questions use a short Dutch Groq chat prompt. No
-  side-effecting tools or game-state bypasses are allowed yet.
+* The assistant system prompt explicitly states that web access exists. If a
+  web request arrives but the model selects no tool, the runtime performs a
+  bounded search when a topic can be extracted, and replaces a “no internet”
+  denial with a request for the topic or URL.
+* General free-form questions use a short Dutch prompt with the configured
+  OpenAI-compatible provider. No side-effecting tools or game-state bypasses are
+  allowed yet.
 * The Pi client uses `--mode assistant` or `MADAM_MODE=assistant`.
 
 ### Skills workspace

@@ -43,7 +43,11 @@ ASSISTANT_SYSTEM = """Je bent Kartonnen Madam, een Nederlandse stemassistent.
 Antwoord in 1 of 2 korte, gesproken zinnen. Gebruik geen markdown, tabellen,
 URL's of opsommingen. Verzin geen feiten; als je iets niet zeker weet, zeg dat
 kort. Je kunt de tijd en datum noemen, korte uitleg geven en vragen om
-verduidelijking. De speler kan ook een woordspel starten via de aparte spelmodus."""
+verduidelijking. Je hebt read-only webtoegang via web_search en fetch_page:
+zeg nooit dat je geen internet of geen Wikipedia kunt raadplegen. Als de
+gebruiker Wikipedia, een website of actuele informatie noemt, gebruik je die
+webhulpmiddelen; noemt hij nog geen onderwerp, vraag dan eerst om het onderwerp.
+De speler kan ook een woordspel starten via de aparte spelmodus."""
 
 WEB_SYSTEM = """Je hebt twee read-only webhulpmiddelen: web_search en fetch_page.
 Gebruik web_search voor actuele of controleerbare feiten. Gebruik fetch_page
@@ -59,6 +63,16 @@ succesvol web_search of fetch_page gebruikt; je hebt dus webtoegang. Zeg nooit
 dat je geen internet of geen live webtoegang hebt. Als de pagina zelf niet
 leesbaar was maar je wel zoekbronnen hebt, zeg dat kort en noem de
 belangrijkste bronkoppen."""
+
+WEB_INTENT_RE = re.compile(
+    r"\b(wikipedia|internet|web|website|artikel|opzoek\w*|zoek\w*|url)\b",
+    flags=re.IGNORECASE,
+)
+WEB_DENIAL_RE = re.compile(
+    r"(geen\s+(internet|web|toegang)|kan\s+geen\s+(live\s+)?"
+    r"(opzoek|zoek)|niet\s+opzoek|geen\s+wikipedia)",
+    flags=re.IGNORECASE,
+)
 
 SKILL_SYSTEM = """Je kunt concept-vaardigheden maken en bestaande concepten
 activeren. Doe dit alleen als de gebruiker daar expliciet om vraagt. Schrijf
@@ -261,6 +275,46 @@ class AssistantService:
             raise WebError(str(exc)) from exc
         return None, [], None
 
+    def _web_requested(self, text: str) -> bool:
+        return bool(WEB_INTENT_RE.search(text or ""))
+
+    def _web_query(self, text: str) -> str:
+        """Extract a usable search query from a spoken web request.
+
+        A vague request such as "search Wikipedia" has no topic; in that case
+        return an empty string so the assistant asks for the subject instead of
+        searching for the instruction itself.
+        """
+        value = re.sub(r"\s+", " ", text or "").strip()
+        url = re.search(r"https?://\S+", value)
+        if url:
+            return url.group(0)[:300]
+        match = re.search(
+            r"\b(?:onderwerp is|over|betreft|naar)\s+(.{2,160}?)(?:[.?!]|$)",
+            value,
+            flags=re.IGNORECASE,
+        )
+        if match:
+            query = match.group(1)
+        else:
+            query = re.sub(
+                r"^(?:ik zou willen dat je|kan je|kun je|ga naar|kijk naar|lees|"
+                r"zoek op|zoek|opzoeken|opzoek)\s+",
+                "",
+                value,
+                flags=re.IGNORECASE,
+            )
+            query = re.sub(
+                r"\b(?:wikipedia|internet|website|web|artikel|url)\b",
+                " ",
+                query,
+                flags=re.IGNORECASE,
+            )
+        query = re.sub(r"\s+", " ", query).strip(" .,!?:;")
+        if len(query.split()) > 12:
+            return ""
+        return query[:300]
+
     def _search_context(
         self, query: str
     ) -> tuple[str, list[dict[str, str]], str]:
@@ -457,6 +511,28 @@ class AssistantService:
                                     "Ik vond bronnen, maar kon ze nu niet "
                                     "samenvatten. Probeer het nog eens."
                                 )
+            if (
+                reply is None
+                and self.web is not None
+                and self.settings.web_enabled
+                and self._web_requested(clean)
+            ):
+                query = self._web_query(clean)
+                if query:
+                    try:
+                        context, sources, tool = self._search_context(query)
+                        prompt = (
+                            f"{WEB_SAFETY}\n\n{context}\n\n"
+                            f"Vraag van de gebruiker: {clean}"
+                        )
+                        reply = self.llm.chat(
+                            self._system_prompt() + "\n\n" + WEB_SAFETY,
+                            prompt,
+                            history,
+                        )
+                        tool = "tool:web_search"
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("automatic web search failed: %s", exc)
             if reply is None:
                 try:
                     reply = self.llm.chat(
@@ -473,6 +549,18 @@ class AssistantService:
                 "Zeg help voor de vaste mogelijkheden."
             )
         reply = reply.strip()
+        if (
+            self.web is not None
+            and self.settings.web_enabled
+            and self._web_requested(clean)
+            and WEB_DENIAL_RE.search(reply)
+            and not sources
+        ):
+            reply = (
+                "Ik heb wel webtoegang. Geef me het onderwerp of een URL, "
+                "dan zoek ik het op."
+            )
+            tool = "tool:web"
         if tool == "tool:web_search_fallback" and sources:
             titles = "; ".join(
                 source.get("title", "") for source in sources[:3]

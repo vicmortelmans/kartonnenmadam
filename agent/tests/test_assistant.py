@@ -237,6 +237,49 @@ def test_assistant_web_denial_is_replaced_with_sources(settings):
     assert body["sources"]
 
 
+def test_assistant_web_denial_without_topic_is_corrected(settings):
+    fake = FakeChatLLM()
+    fake.chat = lambda system, user, history=None: (
+        "Ik kan geen Wikipedia raadplegen."
+    )
+    web = FakeWeb()
+    client, headers = make_client(settings, fake, web=web)
+    response = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={
+            "text": (
+                "We gaan een quiz spelen. Jij bent de quizmaster. Jij zoekt "
+                "een Wikipedia-artikel en stelt drie vragen op."
+            )
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["tool"] == "tool:web"
+    assert "webtoegang" in body["reply"]
+    assert not web.searches
+
+
+def test_assistant_explicit_wikipedia_request_searches_without_tool_decision(
+    settings,
+):
+    fake = FakeChatLLM()
+    web = FakeWeb()
+    client, headers = make_client(settings, fake, web=web)
+    response = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={"text": "Zoek op Wikipedia naar salmonella."},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["tool"] == "tool:web_search"
+    assert body["sources"]
+    assert web.searches == [("salmonella", 3)]
+    assert "Bron een" in fake.prompts[0]
+
+
 def test_assistant_fetch_403_falls_back_to_search(settings):
     fake = FakeWebLLM()
     fake.decision = ToolCall(
