@@ -61,6 +61,15 @@ class GroqLLM:
     def selected_model(self) -> str:
         return self.quality_model if self.use_quality else self.model
 
+    def _add_reasoning(self, payload: dict[str, Any]) -> None:
+        """Use each provider's spelling for the reasoning parameter."""
+        if not self.reasoning_effort:
+            return
+        if "openrouter.ai" in self.base_url:
+            payload["reasoning"] = {"effort": self.reasoning_effort}
+        else:
+            payload["reasoning_effort"] = self.reasoning_effort
+
     def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -109,8 +118,7 @@ class GroqLLM:
             "max_tokens": self.max_tokens,
             "parallel_tool_calls": False,
         }
-        if self.reasoning_effort:
-            payload["reasoning_effort"] = self.reasoning_effort
+        self._add_reasoning(payload)
         data = self._post(payload)
         try:
             message = data["choices"][0]["message"]
@@ -140,8 +148,7 @@ class GroqLLM:
             "temperature": 0.5,
             "max_tokens": max(512, self.max_tokens),
         }
-        if self.reasoning_effort:
-            payload["reasoning_effort"] = self.reasoning_effort
+        self._add_reasoning(payload)
         data = self._post(payload)
         try:
             content = data["choices"][0]["message"]["content"]
@@ -171,8 +178,7 @@ class GroqLLM:
             "max_tokens": max(256, self.max_tokens),
             "tool_choice": "none",
         }
-        if self.reasoning_effort:
-            payload["reasoning_effort"] = self.reasoning_effort
+        self._add_reasoning(payload)
         data = self._post(payload)
         try:
             content = data["choices"][0]["message"]["content"]

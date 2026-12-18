@@ -74,6 +74,18 @@ class Settings:
                 return default
             return value.strip().lower() not in {"0", "false", "no", "off"}
 
+        llm_api_key = os.environ.get("LLM_API_KEY", "").strip()
+        key_file = os.environ.get("LLM_API_KEY_FILE", "").strip()
+        if not llm_api_key and key_file:
+            try:
+                llm_api_key = Path(key_file).expanduser().read_text(
+                    encoding="utf-8"
+                ).strip()
+            except OSError:
+                llm_api_key = ""
+        if not llm_api_key:
+            llm_api_key = os.environ.get("GROQ_API_KEY", "").strip()
+
         return cls(
             db_path=os.environ.get("MADAM_DB_PATH", "data/madam.db"),
             device_token=os.environ.get("MADAM_DEVICE_TOKEN", ""),
@@ -91,7 +103,7 @@ class Settings:
                 "STT_MODEL", "whisper-large-v3-turbo"
             ),
             tts_provider=os.environ.get("TTS_PROVIDER", "google"),
-            llm_api_key=os.environ.get("GROQ_API_KEY", ""),
+            llm_api_key=llm_api_key,
             llm_timeout=float(os.environ.get("LLM_TIMEOUT", "20")),
             llm_temperature=float(
                 os.environ.get("LLM_TEMPERATURE", "0.3")

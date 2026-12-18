@@ -121,17 +121,22 @@ The rules are versioned in `rules/word_game.json`; the word lists are in
 `app/data/word_banks.json`.  Add a subject by adding a key with normalized
 lowercase words.
 
-## M2: Groq LLM
+## M2: OpenAI-compatible LLM
 
-The natural-language `/v1/agent` endpoint uses Groq when `GROQ_API_KEY` is set:
+The natural-language `/v1/agent` endpoint uses an OpenAI-compatible LLM when
+`LLM_API_KEY`, `LLM_API_KEY_FILE` or `GROQ_API_KEY` is set. The current
+production configuration uses OpenRouter with
+`deepseek/deepseek-v4.1-flash-1017`; Groq `openai/gpt-oss-20b` remains the
+low-latency fallback.
 
-* default `openai/gpt-oss-20b`; set `MADAM_LLM_QUALITY=1` for
-  `openai/gpt-oss-120b`;
+* default model comes from `LLM_MODEL`; `MADAM_LLM_QUALITY=1` selects
+  `LLM_MODEL_QUALITY`;
 * tool calls: `submit_word`, `pass_turn`, `get_status`, `end_game`;
 * explicit commands (`pas`, `status`, `stop`, `help`) and single words bypass
-  the LLM for latency/correctness; genuinely free-form text goes to Groq;
-* `reasoning_effort=low` and a larger narration budget (reasoning models return
-  empty content if the token budget is too small);
+  the LLM for latency/correctness; genuinely free-form text goes to the
+  configured provider;
+* `reasoning_effort=low` and a larger token budget for reasoning models; they
+  return empty content if the budget is too small;
 * the deterministic engine still validates legality and owns scores;
 * LLM narration is used only when a safety check confirms the word, next player
   and required letter (or the pass/end facts); otherwise the engine narration
@@ -157,11 +162,13 @@ Chirp3-HD `nl-BE` (`nl-BE-Chirp3-HD-Achernar`, 24 kHz `LINEAR16`).  WAVs are
 cached by text+voice hash under `MADAM_TTS_CACHE_DIR` and recorded in the
 `tts_cache` table.
 
-Environment (see `.env.example`): `GROQ_API_KEY`, `STT_PROVIDER`,
+Environment (see `.env.example`): `LLM_BASE_URL`, `LLM_MODEL`,
+`LLM_API_KEY`/`LLM_API_KEY_FILE`/`GROQ_API_KEY`, `STT_PROVIDER`,
 `STT_MODEL`, `STT_LANGUAGE`, `STT_PROMPT`, `GOOGLE_APPLICATION_CREDENTIALS`,
 `TTS_VOICE`, `TTS_LANGUAGE`, `TTS_SAMPLE_RATE`, `MADAM_TTS_CACHE_DIR`.  The
-Google service-account JSON is mounted at `/secrets/cloud_speech.json` and is
-never committed.
+OpenRouter key is mounted read-only at `/run/secrets/openrouter.key`; the
+Google service-account JSON is mounted at `/secrets/cloud_speech.json`.  Neither
+is committed.
 
 ## M4: speaker enrollment/identification
 

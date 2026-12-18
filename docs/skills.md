@@ -19,6 +19,36 @@ The Compose file mounts `./workspace` at `/workspace`; `MADAM_SKILL_DIR`
 points to `/workspace/skills`. The host `agent/workspace/` directory is
 git-ignored runtime data.
 
+## Host access
+
+The skills are **not baked into the Docker image**. They live on the VM at:
+
+```text
+/home/vic/kartonnenmadam/agent/workspace/skills/
+```
+
+and Compose bind-mounts that directory into the container at `/workspace`.
+You can therefore inspect them directly on `vicstp`:
+
+```bash
+find ~/kartonnenmadam/agent/workspace/skills -maxdepth 3 -type f
+```
+
+The files are currently owned by `root` because the agent container runs as
+root. `vic` can read them but needs `sudo` to edit them. To make normal host
+editing possible:
+
+```bash
+sudo chown -R vic:vic ~/kartonnenmadam/agent/workspace/skills
+```
+
+Editing the host files takes effect on the next assistant request; no rebuild
+or container restart is needed.
+
+`skill.json` is the canonical record. `SKILL.md` is a human-readable mirror;
+changing `SKILL.md` alone does **not** change what the agent uses. Edit
+`skill.json` (or use the voice tools) when changing instructions or triggers.
+
 ## Lifecycle
 
 1. **Create draft** — the user explicitly asks to teach a skill. The LLM fills
@@ -55,3 +85,5 @@ skills through isolated MCP servers and a sandbox, with review/approval.
   through the tool path can do that.
 * A text/web review UI is deferred; voice activation is the current approval
   mechanism.
+* Manual host edits are possible, but `skill.json` remains the canonical record;
+  there is no automatic validation UI for hand-edited JSON.

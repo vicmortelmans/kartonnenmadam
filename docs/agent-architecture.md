@@ -151,8 +151,16 @@ endpoint removes them.  Raw audio is never written to disk.
 
 ## LLM policy
 
-* OpenAI-compatible client, `LLM_BASE_URL=https://api.groq.com/openai/v1`.
-* Default `openai/gpt-oss-20b`; quality switch `openai/gpt-oss-120b`.
+* OpenAI-compatible client; production currently points at OpenRouter
+  (`LLM_BASE_URL=https://openrouter.ai/api/v1`) with
+  `deepseek/deepseek-v4.1-flash-1017`. Groq remains a supported fallback
+  (`https://api.groq.com/openai/v1`, `openai/gpt-oss-20b`).
+* The key is read from `LLM_API_KEY`, then `LLM_API_KEY_FILE`, then
+  `GROQ_API_KEY`. Compose mounts the OpenRouter key read-only at
+  `/run/secrets/openrouter.key`.
+* Reasoning models consume tokens before the spoken answer; set
+  `LLM_MAX_TOKENS` high enough (currently 1200) or the response may be empty
+  with `finish_reason=length`.
 * Explicit commands and single words bypass the LLM; free-form text uses tools.
 * Fallbacks: Gemini 3.8 Flash, OpenAI `gpt-5-mini` (config change, not rewrite).
 * `reasoning_effort=low`; narration uses a larger token budget because reasoning
