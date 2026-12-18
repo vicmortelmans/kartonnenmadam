@@ -1,5 +1,5 @@
 from app.config import Settings
-from app.providers.llm import GroqLLM
+from app.providers.llm import GroqLLM, parse_text_tool_call
 
 
 def _settings(**overrides):
@@ -51,3 +51,25 @@ def test_groq_reasoning_uses_top_level_payload():
     GroqLLM(settings)._add_reasoning(payload)
 
     assert payload == {"reasoning_effort": "low"}
+
+
+def test_text_tool_call_with_name_then_json():
+    call = parse_text_tool_call(
+        '<tool_call>web_search\n'
+        '{"query": "DeepSeek Wikipedia"}</tool_call>'
+    )
+
+    assert call is not None
+    assert call.name == "web_search"
+    assert call.arguments == {"query": "DeepSeek Wikipedia"}
+
+
+def test_text_tool_call_with_json_envelope():
+    call = parse_text_tool_call(
+        '<tool_call>{"name": "fetch_page", "arguments": '
+        '{"url": "https://nl.wikipedia.org/wiki/DeepSeek"}}</tool_call>'
+    )
+
+    assert call is not None
+    assert call.name == "fetch_page"
+    assert call.arguments["url"].endswith("/DeepSeek")

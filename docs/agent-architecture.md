@@ -104,6 +104,11 @@ Separate general-assistant mode alongside the deterministic game:
   web request arrives but the model selects no tool, the runtime performs a
   bounded search when a topic can be extracted, and replaces a “no internet”
   denial with a request for the topic or URL.
+* Some providers return a textual ``<tool_call>…</tool_call>`` instead of the
+  structured tool-call field; the LLM client parses and executes that form
+  rather than speaking it. Tool selection also receives recent conversation
+  context so a follow-up such as “het onderwerp is …” can use the prior
+  Wikipedia request.
 * General free-form questions use a short Dutch prompt with the configured
   OpenAI-compatible provider. No side-effecting tools or game-state bypasses are
   allowed yet.

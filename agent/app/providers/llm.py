@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -26,6 +27,65 @@ class LLMError(Exception):
 class ToolCall:
     name: str
     arguments: dict[str, Any]
+
+
+_TEXT_TOOL_CALL_RE = re.compile(
+    r"<tool_call>\s*(.*?)\s*</tool_call>", flags=re.IGNORECASE | re.DOTALL
+)
+
+
+def parse_text_tool_call(content: Any) -> ToolCall | None:
+    """Parse the textual tool-call form emitted by some providers.
+
+    DeepSeek/OpenRouter can return ``<tool_call>web_search
+    {"query": "..."}</tool_call>`` in ``message.content`` instead of the
+    OpenAI ``message.tool_calls`` field. Treat it as a real tool request so the
+    agent executes it rather than reading XML aloud.
+    """
+    if not isinstance(content, str):
+        return None
+    match = _TEXT_TOOL_CALL_RE.search(content)
+    if not match:
+        return None
+    body = match.group(1).strip()
+    if not body:
+        return None
+    name = ""
+    arguments: Any = {}
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        data = None
+    if isinstance(data, dict):
+        raw_name = data.get("name") or data.get("tool")
+        raw_arguments = data.get("arguments", data.get("parameters"))
+        if isinstance(raw_name, str) and raw_name:
+            name = raw_name
+            arguments = raw_arguments if raw_arguments is not None else {}
+    if not name:
+        match = re.match(
+            r"([A-Za-z_][A-Za-z0-9_.-]*)\s*(?:\n|:)?\s*(\{.*\})",
+            body,
+            flags=re.DOTALL,
+        )
+        if match:
+            name = match.group(1)
+            try:
+                arguments = json.loads(match.group(2))
+            except json.JSONDecodeError:
+                return None
+        elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", body):
+            name = body
+    if not name:
+        return None
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(arguments, dict):
+        return None
+    return ToolCall(name=name, arguments=arguments)
 
 
 class LLMClient(Protocol):
@@ -126,7 +186,7 @@ class GroqLLM:
             raise LLMError(f"unexpected LLM response: {data}") from exc
         tool_calls = message.get("tool_calls") or []
         if not tool_calls:
-            return None
+            return parse_text_tool_call(message.get("content"))
         function = tool_calls[0].get("function", {})
         name = function.get("name", "")
         arguments = function.get("arguments") or "{}"

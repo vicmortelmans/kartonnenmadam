@@ -24,7 +24,7 @@ from app.audio import normalize_peak_wav
 from app.config import Settings
 from app.db import AssistantRepository
 from app.models import AssistantResponse
-from app.providers.llm import LLMClient
+from app.providers.llm import LLMClient, parse_text_tool_call
 from app.providers.stt import STTClient, STTError
 from app.providers.tts import TTSClient
 from app.service import TurnUnavailable, validate_wav
@@ -65,7 +65,7 @@ leesbaar was maar je wel zoekbronnen hebt, zeg dat kort en noem de
 belangrijkste bronkoppen."""
 
 WEB_INTENT_RE = re.compile(
-    r"\b(wikipedia|internet|web|website|artikel|opzoek\w*|zoek\w*|url)\b",
+    r"\b(wikipedia|internet|web|website|artikel|onderwerp|opzoek\w*|zoek\w*|url)\b",
     flags=re.IGNORECASE,
 )
 WEB_DENIAL_RE = re.compile(
@@ -290,7 +290,8 @@ class AssistantService:
         if url:
             return url.group(0)[:300]
         match = re.search(
-            r"\b(?:onderwerp is|over|betreft|naar)\s+(.{2,160}?)(?:[.?!]|$)",
+            r"\b(?:onderwerp is|over|betreft|naar)\s+(.{2,160}?)(?:[.?!]|"
+            r"\b(?:ik|als|maar|want|zodat)\b|$)",
             value,
             flags=re.IGNORECASE,
         )
@@ -441,10 +442,22 @@ class AssistantService:
                 tools.extend(SKILL_TOOLS)
             decision = None
             if tools:
+                decision_text = clean
+                recent = [
+                    str(item.get("text", "")).strip()
+                    for item in history[-4:]
+                    if str(item.get("text", "")).strip()
+                ]
+                if recent:
+                    decision_text = (
+                        "Recent gesprek:\n"
+                        + "\n".join(f"- {line[:300]}" for line in recent)
+                        + f"\n\nNieuwe opdracht: {clean}"
+                    )
                 try:
                     decision = self.llm.decide(
                         ASSISTANT_SYSTEM + "\n\n" + WEB_SYSTEM + "\n\n" + SKILL_SYSTEM,
-                        clean,
+                        decision_text,
                         tools,
                     )
                 except Exception:  # noqa: BLE001 - fall back to plain chat
@@ -549,6 +562,14 @@ class AssistantService:
                 "Zeg help voor de vaste mogelijkheden."
             )
         reply = reply.strip()
+        if parse_text_tool_call(reply) is not None:
+            # A provider may leak its textual tool-call format into the final
+            # prose response. Never speak XML; ask for the topic instead.
+            reply = (
+                "Ik heb wel webtoegang. Geef me het onderwerp of een URL, "
+                "dan zoek ik het op."
+            )
+            tool = "tool:web"
         if (
             self.web is not None
             and self.settings.web_enabled

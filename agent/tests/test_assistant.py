@@ -261,6 +261,24 @@ def test_assistant_web_denial_without_topic_is_corrected(settings):
     assert not web.searches
 
 
+def test_assistant_never_speaks_textual_tool_call(settings):
+    fake = FakeChatLLM()
+    fake.chat = lambda system, user, history=None: (
+        '<tool_call>web_search\n{"query": "Frankrijk"}</tool_call>'
+    )
+    web = FakeWeb()
+    client, headers = make_client(settings, fake, web=web)
+    response = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={"text": "Wat is de hoofdstad van Frankrijk?"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert "<tool_call>" not in body["reply"]
+    assert body["tool"] == "tool:web"
+
+
 def test_assistant_explicit_wikipedia_request_searches_without_tool_decision(
     settings,
 ):
