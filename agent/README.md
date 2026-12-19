@@ -93,19 +93,26 @@ curl -sS -D /tmp/as.headers \
   http://127.0.0.1:8787/v1/assistant/turn
 ```
 
-The first version supports persistent sessions, deterministic time/date/help/
-repeat tools, short Dutch Groq chat replies, read-only web search/page fetches
-through the local SearXNG service, and bounded declarative skills. Skills live
-in the `/workspace/skills` volume (`drafts/`, `active/`, audit log), are created
-as drafts, and require a separate explicit activation. They are never imported
-or executed as Python. A text/web review UI is deferred.
+The general assistant uses the Cline SDK sidecar (`madam-cline`) for free-form
+turns; the Python service keeps STT/TTS, direct time/date/help/repeat and the
+deterministic game. Cline skills live in `agent/cline/config/skills/` and the
+Cline session is persisted under `agent/cline/config/data/`.
 
-The Pi client selects it with `--mode assistant` (or `MADAM_MODE=assistant`):
+The first version supports persistent sessions, deterministic time/date/help/
+repeat tools, Cline web tools through the local SearXNG bridge, and native Cline
+skills. The Pi client selects it with `--mode assistant` (or
+`MADAM_MODE=assistant`):
 
 ```bash
 /home/vic/km/madam_client.py --mode assistant --text "Hoe laat is het?"
 /home/vic/km/madam_client.py --mode assistant           # button loop
 ```
+
+While a Cline request is running, holding the arcade button records a short
+steering clip. Releasing it sends the clip to `/v1/assistant/steer/turn`, which
+forwards the recognized text to the active Cline session via the sidecar
+`/v1/steer` endpoint. The original request continues and its final answer is
+played normally.
 
 ## Word game rules
 

@@ -33,6 +33,11 @@ The third call should retain the same session as the second.
 Hold the arcade button, ask a question, release. The LED is on while
 recording/playing; the reply is spoken through the HAT speaker.
 
+While the agent is still thinking, hold the button again, say a steering
+instruction, and release. That clip is sent to the active Cline request; the
+final answer incorporates it. This is the voice equivalent of typing more
+input into a running Cline task.
+
 Good demo questions:
 
 * “Hoe laat is het?”

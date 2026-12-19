@@ -91,6 +91,11 @@ Separate general-assistant mode alongside the deterministic game:
 * `POST /v1/assistant/turn` takes a WAV and returns a WAV, with
   `X-Madam-Session-Id`, `X-Madam-Transcript`, `X-Madam-Reply`, and TTS cache
   headers.
+* `POST /v1/assistant/steer` takes `{text, session_id}` and forwards text to the
+  active Cline run as a `delivery: "steer"` message.
+* `POST /v1/assistant/steer/turn` takes a WAV plus `session_id`, transcribes it,
+  and forwards the text as steering input. It returns JSON with the transcript
+  and `accepted: true`; it does not synthesize a reply.
 * Sessions and messages are persisted in SQLite (`assistant_sessions`,
   `assistant_messages`); raw audio is not stored.
 * Deterministic first tools: time, date, help, repeat, stop.

@@ -33,6 +33,8 @@ from app.models import (
     AgentResponse,
     AssistantRequest,
     AssistantResponse,
+    AssistantSteerRequest,
+    AssistantSteerResponse,
     CreateGameRequest,
     GameResponse,
     HealthResponse,
@@ -45,6 +47,7 @@ from app.models import (
 from app.providers.google_stt import GoogleSTT
 from app.providers.llm import GroqLLM, LLMClient, LLMError
 from app.providers.cline import ClineAgentClient
+from app.providers.cline import ClineError
 from app.providers.speaker import (
     SherpaSpeakerEmbedder,
     SpeakerError,
@@ -370,6 +373,47 @@ def create_app(
             session_id=request.session_id,
             player_id=request.player_id,
         )
+
+    @app.post("/v1/assistant/steer", response_model=AssistantSteerResponse, dependencies=auth)
+    def assistant_steer(request: AssistantSteerRequest) -> AssistantSteerResponse:
+        try:
+            heard = assistant.steer_text(request.text, request.session_id)
+        except ClineError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return AssistantSteerResponse(
+            session_id=request.session_id,
+            transcript=heard,
+        )
+
+    @app.post("/v1/assistant/steer/turn", dependencies=auth)
+    def assistant_steer_turn(
+        file: UploadFile = File(...),
+        session_id: str | None = Form(default=None),
+        language: str | None = Form(default=None),
+    ) -> AssistantSteerResponse:
+        if not session_id:
+            raise HTTPException(status_code=400, detail="session_id required")
+        audio = _read_audio(file, settings.stt_max_upload_bytes)
+        try:
+            heard = assistant.steer_turn(
+                audio,
+                session_id=session_id,
+                language=language,
+            )
+        except TurnUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except AudioValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except STTError as exc:
+            status = 422 if "no speech" in str(exc).lower() else 502
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        except ClineError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return AssistantSteerResponse(session_id=session_id, transcript=heard)
 
     @app.post("/v1/assistant/turn", dependencies=auth)
     def assistant_turn(

@@ -106,12 +106,16 @@ class FakeCline:
     def __init__(self, reply="Cline antwoord."):
         self.text = reply
         self.calls = []
+        self.steered = []
 
     def reply(self, text, session_id):
         self.calls.append((text, session_id))
         from app.providers.cline import ClineReply
 
         return ClineReply(session_id=session_id, reply=self.text)
+
+    def steer(self, text, session_id):
+        self.steered.append((text, session_id))
 
 
 def wav_bytes():
@@ -207,6 +211,24 @@ def test_cline_backend_routes_freeform_but_not_direct_time(settings):
     assert body["tool"] == "cline"
     assert body["reply"] == "Cline antwoord."
     assert cline.calls and cline.calls[0][0] == "Wat is OpenRouter?"
+
+
+def test_cline_steer_endpoint(settings):
+    fake = FakeChatLLM()
+    cline = FakeCline()
+    client, headers = make_client(
+        replace(settings, assistant_backend="cline"),
+        fake,
+        cline=cline,
+    )
+    response = client.post(
+        "/v1/assistant/steer",
+        headers=headers,
+        json={"text": "Richt je op de eerste bron.", "session_id": "s1"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["transcript"] == "Richt je op de eerste bron."
+    assert cline.steered == [("Richt je op de eerste bron.", "s1")]
 
 
 def test_assistant_audio_turn_uses_stt_tts(settings):

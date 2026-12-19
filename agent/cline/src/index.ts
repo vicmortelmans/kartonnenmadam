@@ -611,6 +611,34 @@ function startServer(cline: ClineCore): void {
         writeJson(res, 200, { ok: true });
         return;
       }
+      if (req.method === "POST" && url.pathname === "/v1/steer") {
+        const body = await readJson(req);
+        const sessionId = String(body.session_id || "");
+        const text = String(body.text || "").trim();
+        if (!sessionId || !text) {
+          writeJson(res, 400, {
+            detail: "session_id and text are required",
+          });
+          return;
+        }
+        const canonical = sessionAliases.get(sessionId) || sessionId;
+        const state = sessions.get(canonical) || sessions.get(sessionId);
+        if (!state || state.done) {
+          writeJson(res, 409, { detail: "no active session" });
+          return;
+        }
+        void cline
+          .send({ sessionId: canonical, prompt: text, delivery: "steer" })
+          .catch((error: unknown) => {
+            state.emit({
+              type: "error",
+              error: error instanceof Error ? error.message : String(error),
+            });
+          });
+        state.emit({ type: "steer", text });
+        writeJson(res, 202, { ok: true, session_id: sessionId });
+        return;
+      }
       if (req.method === "POST" && url.pathname === "/v1/run") {
         const body = await readJson(req);
         const sessionId = String(

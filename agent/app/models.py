@@ -60,6 +60,17 @@ class AssistantResponse(BaseModel):
     request_id: str | None = None
 
 
+class AssistantSteerRequest(StrictModel):
+    text: str = Field(min_length=1, max_length=1000)
+    session_id: str = Field(min_length=1, max_length=64)
+
+
+class AssistantSteerResponse(BaseModel):
+    session_id: str
+    transcript: str
+    accepted: bool = True
+
+
 class AgentResponse(BaseModel):
     game_id: str | None
     reply: str

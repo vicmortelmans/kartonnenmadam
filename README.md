@@ -101,11 +101,11 @@ cd agent && docker compose ps
   switches to Whisper `whisper-large-v3`. Transcript/reply are
   percent-encoded in `X-Madam-*` headers; WAVs are cached under
   `agent/data/tts`.
-* Assistant: `POST /v1/assistant` (text) and `/v1/assistant/turn` (WAV in/out)
-  provide persistent sessions, time/date/help/repeat tools, short Dutch Groq
-  chat replies, and read-only SearXNG web search/page fetching via the local
-  service. A scoped `/workspace/skills` store supports declarative drafts,
-  activation, and an audit log. The Pi selects it with `--mode assistant`.
+* Assistant: `POST /v1/assistant` (text), `/v1/assistant/turn` (WAV in/out), and
+  `/v1/assistant/steer` + `/v1/assistant/steer/turn` (additional input while a
+  request is running) use the Cline SDK sidecar with persistent sessions,
+  native Cline skills, and read-only web tools via the local SearXNG bridge.
+  The Pi selects it with `--mode assistant`.
 * Speaker ID: local WeSpeaker VoxCeleb ResNet34 (256-D, model under
   `agent/models`, mounted at `/models`), enroll/identify/list/delete endpoints,
   explicit consent, no raw audio stored, threshold 0.80.

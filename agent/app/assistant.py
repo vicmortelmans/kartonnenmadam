@@ -712,6 +712,32 @@ class AssistantService:
             request_id=response_request_id,
         )
 
+    def steer_text(self, text: str, session_id: str) -> str:
+        if self.cline is None or self.settings.assistant_backend != "cline":
+            raise ValueError("Cline steering is not enabled")
+        clean = text.strip()
+        if not clean:
+            raise ValueError("empty steering text")
+        self.cline.steer(clean, session_id)
+        return clean
+
+    def steer_turn(
+        self,
+        audio: bytes,
+        session_id: str,
+        language: str | None = None,
+    ) -> str:
+        if self.stt is None:
+            raise TurnUnavailable("STT is not configured")
+        validate_wav(audio, self.settings.stt_max_upload_bytes)
+        audio = normalize_peak_wav(audio)
+        stt_language = (language or self.settings.stt_language).strip() or "nl"
+        transcript = self.stt.transcribe(audio, stt_language).strip()
+        if not transcript:
+            raise STTError("no speech recognized")
+        self.steer_text(transcript, session_id)
+        return transcript
+
     def turn(
         self,
         audio: bytes,

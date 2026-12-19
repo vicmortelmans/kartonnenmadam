@@ -6,6 +6,10 @@ the agent's ``/v1/turn`` endpoint and the returned Dutch WAV is played through
 the HAT JST speaker.  The game id is remembered in
 ``~/.local/state/madam/game.json`` (override with ``MADAM_STATE_DIR``).
 
+In assistant mode, the client keeps the button monitor alive while a Cline
+request is pending. Holding the button during that time records a steering clip
+and sends it to ``/v1/assistant/steer/turn``; the original request continues.
+
 Examples
 --------
   export MADAM_BASE_URL=http://192.168.68.131:8787
@@ -26,7 +30,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -442,14 +448,14 @@ def assistant_text(
         save_state(state)
 
 
-def assistant_turn(
+def assistant_turn_fetch(
     base_url: str,
     token: str,
     audio_path: str,
     session_id: str,
     player_id: str,
     args,
-) -> None:
+) -> str | None:
     print(f"sending {audio_path} …")
     with open(audio_path, "rb") as handle:
         response = requests.post(
@@ -464,7 +470,7 @@ def assistant_turn(
             f"assistant turn failed ({response.status_code}): "
             f"{error_detail(response)}"
         )
-        return
+        return None
     transcript = unquote(response.headers.get("X-Madam-Transcript", ""))
     reply = unquote(response.headers.get("X-Madam-Reply", ""))
     returned_session = response.headers.get("X-Madam-Session-Id", "")
@@ -489,7 +495,163 @@ def assistant_turn(
     ).name
     Path(path).write_bytes(response.content)
     print(f"reply audio: {path}")
-    play_wav(path, args)
+    return path
+
+
+def assistant_turn(
+    base_url: str,
+    token: str,
+    audio_path: str,
+    session_id: str,
+    player_id: str,
+    args,
+) -> None:
+    path = assistant_turn_fetch(
+        base_url, token, audio_path, session_id, player_id, args
+    )
+    if path:
+        play_wav(path, args)
+
+
+def assistant_steer_turn(
+    base_url: str,
+    token: str,
+    audio_path: str,
+    session_id: str,
+    args,
+) -> bool:
+    print(f"sending steer {audio_path} …")
+    with open(audio_path, "rb") as handle:
+        response = requests.post(
+            f"{base_url}/v1/assistant/steer/turn",
+            headers=api_headers(token),
+            files={"file": ("turn.wav", handle, "audio/wav")},
+            data={"session_id": session_id},
+            timeout=60,
+        )
+    if response.status_code != 200:
+        print(
+            f"assistant steer failed ({response.status_code}): "
+            f"{error_detail(response)}"
+        )
+        return False
+    body = response.json()
+    print(f"steer heard: {body.get('transcript', '')!r}")
+    return True
+
+
+def record_button_until(
+    path: str,
+    pin: int,
+    args,
+    done: threading.Event,
+) -> float | None:
+    """Record a steering clip unless the original request finishes first."""
+    import RPi.GPIO as GPIO
+
+    GPIO.setmode(GPIO.BCM)
+    GPIO.setwarnings(False)
+    GPIO.setup(pin, GPIO.IN, pull_up_down=GPIO.PUD_UP)
+    _setup_led(GPIO, args)
+    try:
+        while GPIO.input(pin) and not done.is_set():
+            time.sleep(0.02)
+        if done.is_set():
+            return None
+        started = time.monotonic()
+        _led_on(GPIO, args)
+        recorder = subprocess.Popen(
+            [
+                "arecord", "-q", "-D", args.mic_device,
+                "-c", "2", "-r", "48000", "-f", "S16_LE", "-t", "wav", path,
+            ]
+        )
+        print("recording steer …")
+        while (
+            not GPIO.input(pin)
+            and not done.is_set()
+            and time.monotonic() - started < 28
+        ):
+            time.sleep(0.02)
+        time.sleep(0.15)
+        recorder.send_signal(signal.SIGINT)
+        try:
+            recorder.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            recorder.kill()
+        _led_off(GPIO, args)
+        duration = time.monotonic() - started
+        if duration < 0.35:
+            print("steer too short; discarded")
+            return None
+        print(f"recorded steer {duration:.1f}s")
+        return duration
+    finally:
+        _led_off(GPIO, args)
+        GPIO.cleanup([pin, args.led_pin] if args.led_pin else pin)
+
+
+def assistant_button_loop(
+    base_url: str,
+    token: str,
+    session_id: str,
+    player_id: str,
+    args,
+) -> int:
+    if not session_id:
+        # Generate a client-side id before the first request so steering can
+        # address the active session while that first request is still running.
+        session_id = f"client-{uuid.uuid4().hex}"
+        state = load_state()
+        state.update(
+            {
+                "base_url": base_url,
+                "session_id": session_id,
+                "player_id": player_id,
+            }
+        )
+        save_state(state)
+    path = tempfile.NamedTemporaryFile(
+        prefix="madam-turn-", suffix=".wav", delete=False
+    ).name
+    while True:
+        try:
+            recorded = record_button(path, args.button_pin, args)
+            if recorded is None:
+                continue
+            done = threading.Event()
+            result: dict[str, str | None] = {"path": None}
+
+            def worker() -> None:
+                try:
+                    result["path"] = assistant_turn_fetch(
+                        base_url, token, path, session_id, player_id, args
+                    )
+                except Exception as exc:  # noqa: BLE001 - keep button loop alive
+                    print(f"assistant request failed: {exc}")
+                finally:
+                    done.set()
+
+            threading.Thread(target=worker, daemon=True).start()
+            steer_path = tempfile.NamedTemporaryFile(
+                prefix="madam-steer-", suffix=".wav", delete=False
+            ).name
+            while not done.is_set():
+                steer_recorded = record_button_until(
+                    steer_path, args.button_pin, args, done
+                )
+                if steer_recorded is not None:
+                    assistant_steer_turn(
+                        base_url, token, steer_path, session_id, args
+                    )
+            if result["path"]:
+                play_wav(result["path"], args)
+            session_id = str(load_state().get("session_id", session_id))
+            if args.once:
+                return 0
+        except KeyboardInterrupt:
+            print("\nstopped")
+            return 0
 
 
 def main() -> int:
@@ -578,20 +740,9 @@ def main() -> int:
         path = tempfile.NamedTemporaryFile(
             prefix="madam-turn-", suffix=".wav", delete=False
         ).name
-        while True:
-            try:
-                recorded = record_button(path, args.button_pin, args)
-                if recorded is not None:
-                    assistant_turn(
-                        base_url, args.token, path, session_id,
-                        args.player_id, args
-                    )
-                    session_id = str(load_state().get("session_id", ""))
-                    if args.once:
-                        return 0
-            except KeyboardInterrupt:
-                print("\nstopped")
-                return 0
+        return assistant_button_loop(
+            base_url, args.token, session_id, args.player_id, args
+        )
 
     try:
         game_id = resolve_game(base_url, args.token, args)
