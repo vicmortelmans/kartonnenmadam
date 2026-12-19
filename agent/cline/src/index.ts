@@ -441,6 +441,23 @@ async function runSession(
         });
         state.finish("");
       });
+      const registerStarted = (started: { sessionId: string }) => {
+        if (started.sessionId !== sessionId) {
+          const canonical = started.sessionId;
+          sessions.set(canonical, state);
+          sessionAliases.set(sessionId, canonical);
+          const pending = orphanEvents.get(canonical);
+          if (pending) {
+            orphanEvents.delete(canonical);
+            for (const event of pending) routeEvent(state, event);
+          }
+        }
+      };
+      // Register the generated Cline session as soon as start resolves. This
+      // must also happen when start resolves after a question, otherwise the
+      // resumed run's final events are routed as orphans and never close the
+      // second HTTP stream.
+      startPromise.then(registerStarted).catch(() => {});
       const startOutcome = await Promise.race([
         startPromise.then(() => "started"),
         state.questionPromise.then(() => "question"),
@@ -455,16 +472,7 @@ async function runSession(
         return state;
       }
       const started = await startPromise;
-      if (started.sessionId !== sessionId) {
-        const canonical = started.sessionId;
-        sessions.set(canonical, state);
-        sessionAliases.set(sessionId, canonical);
-        const pending = orphanEvents.get(canonical);
-        if (pending) {
-          orphanEvents.delete(canonical);
-          for (const event of pending) routeEvent(state, event);
-        }
-      }
+      registerStarted(started);
     } else {
       const sendPromise = cline.send({ sessionId: canonical, prompt: text });
       sendPromise.catch((error: unknown) => {
@@ -657,7 +665,15 @@ async function main(): Promise<void> {
   cline.subscribe((event: any) => {
     const sessionId = sessionFromEvent(event);
     if (!sessionId) return;
-    const state = sessions.get(sessionId);
+    let state = sessions.get(sessionId);
+    if (!state && activeState) {
+      // Cline may generate its session id only after the first event. With one
+      // voice turn at a time, route that first event stream to the active
+      // request state and register the generated id.
+      state = activeState;
+      sessions.set(sessionId, state);
+      if (state.id) sessionAliases.set(state.id, sessionId);
+    }
     if (!state) {
       const pending = orphanEvents.get(sessionId) || [];
       pending.push(event);
