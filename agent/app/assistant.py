@@ -25,6 +25,7 @@ from app.config import Settings
 from app.db import AssistantRepository
 from app.models import AssistantResponse
 from app.providers.llm import LLMClient, parse_text_tool_call
+from app.providers.cline import ClineAgentClient, ClineError
 from app.providers.stt import STTClient, STTError
 from app.providers.tts import TTSClient
 from app.service import TurnUnavailable, validate_wav
@@ -133,6 +134,7 @@ class AssistantService:
         tts_cache: TTSCache | None = None,
         web: WebClient | None = None,
         skills: SkillStore | None = None,
+        cline: ClineAgentClient | None = None,
     ):
         self.repo = repo
         self.settings = settings
@@ -142,6 +144,7 @@ class AssistantService:
         self.tts_cache = tts_cache
         self.web = web
         self.skills = skills
+        self.cline = cline
 
     def _direct_reply(
         self, text: str, session: str
@@ -448,6 +451,24 @@ class AssistantService:
         history = self.repo.history(session, limit=8)
         tool, reply = self._direct_reply(clean, session)
         sources: list[dict[str, str]] = []
+        response_status = "ok"
+        response_question: str | None = None
+        response_request_id: str | None = None
+        if (
+            reply is None
+            and self.cline is not None
+            and self.settings.assistant_backend == "cline"
+        ):
+            try:
+                result = self.cline.reply(clean, session)
+                reply = result.reply
+                response_status = result.status
+                response_question = result.question
+                response_request_id = result.request_id
+                sources = result.sources or []
+                tool = "cline" if response_status == "ok" else "cline:question"
+            except ClineError as exc:
+                logger.warning("Cline backend failed: %s", exc)
         skill_management = self._skill_management_requested(clean)
         skill_text = re.sub(
             r"\bwoord\s*brug(?:ge|gen)\b",
@@ -682,7 +703,13 @@ class AssistantService:
         self.repo.append(session, "user", clean)
         self.repo.append(session, "assistant", reply)
         return AssistantResponse(
-            session_id=session, reply=reply, tool=tool, sources=sources
+            session_id=session,
+            reply=reply,
+            tool=tool,
+            sources=sources,
+            status=response_status,
+            question=response_question,
+            request_id=response_request_id,
         )
 
     def turn(

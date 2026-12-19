@@ -33,6 +33,11 @@ class Settings:
     llm_quality: bool = False
     llm_reasoning_effort: str = "low"
 
+    assistant_backend: str = "legacy"
+    cline_base_url: str = "http://cline-agent:8790"
+    cline_timeout: float = 180.0
+    internal_token: str = ""
+
     stt_provider: str = "groq"
     stt_base_url: str = "https://api.groq.com/openai/v1"
     stt_language: str = "nl"
@@ -114,6 +119,14 @@ class Settings:
             llm_reasoning_effort=os.environ.get(
                 "LLM_REASONING_EFFORT", "low"
             ),
+            assistant_backend=os.environ.get(
+                "ASSISTANT_BACKEND", "legacy"
+            ),
+            cline_base_url=os.environ.get(
+                "CLINE_BASE_URL", "http://cline-agent:8790"
+            ),
+            cline_timeout=float(os.environ.get("CLINE_TIMEOUT", "180")),
+            internal_token=os.environ.get("MADAM_INTERNAL_TOKEN", ""),
             stt_provider=os.environ.get("STT_PROVIDER", "groq"),
             stt_base_url=os.environ.get(
                 "STT_BASE_URL",

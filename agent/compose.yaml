@@ -7,6 +7,8 @@ services:
       - "192.168.68.131:8787:8787"
     env_file:
       - .env
+    depends_on:
+      - cline-agent
     volumes:
       - ./data:/data
       - ./workspace:/workspace
@@ -36,6 +38,8 @@ services:
       CLINE_MODEL_ID: deepseek/deepseek-v4.1-flash-1017
       CLINE_API_KEY_FILE: /run/secrets/openrouter.key
       CLINE_PORT: "8790"
+      MADAM_INTERNAL_URL: http://agent:8787
+      MADAM_INTERNAL_TOKEN: ${MADAM_INTERNAL_TOKEN:-}
     volumes:
       - ./cline/config:/config
       - ./cline/workspace:/workspace

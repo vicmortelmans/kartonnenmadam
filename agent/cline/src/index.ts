@@ -14,6 +14,10 @@ const MODEL_ID =
 const KEY_FILE =
   process.env.CLINE_API_KEY_FILE || "/run/secrets/openrouter.key";
 const REQUEST_TIMEOUT_MS = Number(process.env.CLINE_TIMEOUT_MS || "180000");
+const INTERNAL_URL = (
+  process.env.MADAM_INTERNAL_URL || "http://agent:8787"
+).replace(/\/$/, "");
+const INTERNAL_TOKEN = process.env.MADAM_INTERNAL_TOKEN || "";
 
 const SYSTEM_PROMPT = `Je bent Kartonnen Madam, een Nederlandse stemassistent.
 Antwoord in één of twee korte, gesproken zinnen. Gebruik geen markdown,
@@ -34,17 +38,29 @@ interface EmittedEvent {
   [key: string]: unknown;
 }
 
+interface PendingQuestion {
+  requestId: string;
+  question: string;
+  options: string[];
+  resolve: (answer: string) => void;
+  reject: (error: Error) => void;
+}
+
 class SessionState {
   readonly id: string;
   readonly listeners = new Set<(event: EmittedEvent) => void>();
   finalText = "";
   done = false;
+  pendingQuestion: PendingQuestion | null = null;
   private resolveDone!: () => void;
+  private resolveQuestion!: () => void;
   donePromise: Promise<void>;
+  questionPromise: Promise<void>;
 
   constructor(id: string) {
     this.id = id;
     this.donePromise = this.newDonePromise();
+    this.questionPromise = this.newQuestionPromise();
   }
 
   private newDonePromise(): Promise<void> {
@@ -53,8 +69,19 @@ class SessionState {
     });
   }
 
+  private newQuestionPromise(): Promise<void> {
+    return new Promise((resolve) => {
+      this.resolveQuestion = resolve;
+    });
+  }
+
   emit(event: EmittedEvent): void {
     for (const listener of this.listeners) listener(event);
+  }
+
+  ask(question: PendingQuestion): void {
+    this.pendingQuestion = question;
+    this.resolveQuestion();
   }
 
   finish(text: string): void {
@@ -67,7 +94,9 @@ class SessionState {
   reset(): void {
     this.finalText = "";
     this.done = false;
+    this.pendingQuestion = null;
     this.donePromise = this.newDonePromise();
+    this.questionPromise = this.newQuestionPromise();
   }
 }
 
@@ -168,6 +197,30 @@ function emitAgentEvent(state: SessionState, source: any): void {
       event: "tool-finished",
       tool: agentEvent.toolName || "tool",
     });
+    try {
+      const parsed = JSON.parse(String(agentEvent.output || ""));
+      const resultSources: Array<{ title: string; url: string }> = [];
+      if (Array.isArray(parsed?.results)) {
+        for (const item of parsed.results) {
+          if (item?.title && item?.url) {
+            resultSources.push({
+              title: String(item.title),
+              url: String(item.url),
+            });
+          }
+        }
+      } else if (parsed?.title && parsed?.url) {
+        resultSources.push({
+          title: String(parsed.title),
+          url: String(parsed.url),
+        });
+      }
+      if (resultSources.length) {
+        state.emit({ type: "sources", sources: resultSources });
+      }
+    } catch {
+      // Tool output is not necessarily structured JSON.
+    }
     return;
   }
   if (type === "run-failed") {
@@ -187,6 +240,50 @@ function emitAgentEvent(state: SessionState, source: any): void {
   // Internal reasoning, usage and iteration events are deliberately not
   // forwarded to the voice layer.
 }
+
+async function bridge(path: string, payload: unknown): Promise<any> {
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+  };
+  if (INTERNAL_TOKEN) headers["X-Madam-Internal"] = INTERNAL_TOKEN;
+  const response = await fetch(`${INTERNAL_URL}${path}`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`internal tool HTTP ${response.status}: ${text.slice(0, 300)}`);
+  }
+  return JSON.parse(text);
+}
+
+const webSearchTool = createTool({
+  name: "web_search",
+  description:
+    "Zoek actuele of feitelijke informatie op het web. Gebruik dit voor " +
+    "informatie die niet met vaste kennis te beantwoorden is.",
+  inputSchema: z.object({
+    query: z.string(),
+    max_results: z.number().int().min(1).max(5).optional(),
+  }),
+  async execute(input: { query: string; max_results?: number }) {
+    const data = await bridge("/internal/tools/web_search", input);
+    return JSON.stringify(data);
+  },
+});
+
+const fetchPageTool = createTool({
+  name: "fetch_page",
+  description:
+    "Lees de tekst van één publieke webpagina. Gebruik dit alleen als de " +
+    "gebruiker een URL noemt of als een zoekresultaat onvoldoende is.",
+  inputSchema: z.object({ url: z.string() }),
+  async execute(input: { url: string }) {
+    const data = await bridge("/internal/tools/fetch_page", input);
+    return JSON.stringify(data);
+  },
+});
 
 const echoTopic = createTool({
   name: "echo_topic",
@@ -226,13 +323,11 @@ async function createCore(apiKey: string): Promise<ClineCore> {
           const state = sessions.get(sessionId) || activeState;
           if (!state) throw new Error("ask_question without session");
           const requestId = `ask_${randomUUID().replaceAll("-", "")}`;
-          state.emit({
-            type: "question",
-            request_id: requestId,
-            question,
-            options: options || [],
-          });
-          return await new Promise<string>((resolve, reject) => {
+          let resolveAnswer: (answer: string) => void = () => {};
+          let rejectAnswer: (error: Error) => void = () => {};
+          const answerPromise = new Promise<string>((resolve, reject) => {
+            resolveAnswer = resolve;
+            rejectAnswer = reject;
             const timer = setTimeout(() => {
               pendingQuestions.delete(requestId);
               reject(new Error("question timed out"));
@@ -249,6 +344,26 @@ async function createCore(apiKey: string): Promise<ClineCore> {
               },
             });
           });
+          state.ask({
+            requestId,
+            question,
+            options: options || [],
+            resolve: (answer) => {
+              state.pendingQuestion = null;
+              resolveAnswer(answer);
+            },
+            reject: (error) => {
+              state.pendingQuestion = null;
+              rejectAnswer(error);
+            },
+          });
+          state.emit({
+            type: "question",
+            request_id: requestId,
+            question,
+            options: options || [],
+          });
+          return await answerPromise;
         },
       },
     },
@@ -262,6 +377,27 @@ async function runSession(
 ): Promise<SessionState> {
   const state = getSession(sessionId);
   activeState = state;
+  if (state.pendingQuestion) {
+    const pending = state.pendingQuestion;
+    state.pendingQuestion = null;
+    pending.resolve(text);
+    await Promise.race([
+      state.donePromise,
+      new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error("agent request timed out")),
+          REQUEST_TIMEOUT_MS,
+        ),
+      ),
+    ]).catch((error) => {
+      state.emit({
+        type: "error",
+        error: error instanceof Error ? error.message : String(error),
+      });
+      state.finish("");
+    });
+    return state;
+  }
   state.reset();
 
   try {
@@ -290,7 +426,7 @@ async function runSession(
           enableWebFetch: false,
           enableApplyPatch: false,
           enableEditor: false,
-          extraTools: [echoTopic],
+          extraTools: [webSearchTool, fetchPageTool],
           maxIterations: 8,
         },
         toolPolicies: toolPolicies(),
@@ -309,15 +445,19 @@ async function runSession(
       const canonical = sessionAliases.get(sessionId) || sessionId;
       await cline.send({ sessionId: canonical, prompt: text });
     }
-    await Promise.race([
-      state.donePromise,
-      new Promise((_, reject) =>
+    const outcome = await Promise.race([
+      state.donePromise.then(() => "done"),
+      state.questionPromise.then(() => "question"),
+      new Promise<string>((_, reject) =>
         setTimeout(
           () => reject(new Error("agent request timed out")),
           REQUEST_TIMEOUT_MS,
         ),
       ),
     ]);
+    if (outcome === "question") {
+      return state;
+    }
   } catch (error) {
     state.emit({
       type: "error",
@@ -430,7 +570,22 @@ function startServer(cline: ClineCore): void {
           return;
         }
         const state = await runSession(cline, text, sessionId);
-        writeJson(res, 200, { session_id: sessionId, reply: state.finalText });
+        if (state.pendingQuestion) {
+          writeJson(res, 200, {
+            session_id: sessionId,
+            status: "needs_input",
+            request_id: state.pendingQuestion.requestId,
+            question: state.pendingQuestion.question,
+            options: state.pendingQuestion.options,
+            reply: state.pendingQuestion.question,
+          });
+          return;
+        }
+        writeJson(res, 200, {
+          session_id: sessionId,
+          status: "ok",
+          reply: state.finalText,
+        });
         return;
       }
       writeJson(res, 404, { detail: "not found" });

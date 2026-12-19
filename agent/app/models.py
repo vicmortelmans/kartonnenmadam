@@ -55,6 +55,9 @@ class AssistantResponse(BaseModel):
     reply: str
     tool: str | None = None
     sources: list[dict[str, str]] = Field(default_factory=list)
+    status: str = "ok"
+    question: str | None = None
+    request_id: str | None = None
 
 
 class AgentResponse(BaseModel):

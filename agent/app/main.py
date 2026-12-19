@@ -44,6 +44,7 @@ from app.models import (
 )
 from app.providers.google_stt import GoogleSTT
 from app.providers.llm import GroqLLM, LLMClient, LLMError
+from app.providers.cline import ClineAgentClient
 from app.providers.speaker import (
     SherpaSpeakerEmbedder,
     SpeakerError,
@@ -63,7 +64,7 @@ from app.speakers import (
     SpeakerUnavailable,
 )
 from app.tts_cache import TTSCache
-from app.web import WebClient
+from app.web import WebClient, WebError
 
 VERSION = "0.4.0"
 
@@ -86,6 +87,7 @@ def create_app(
     assistant: AssistantService | None = None,
     web: WebClient | None = None,
     skills: SkillStore | None = None,
+    cline: ClineAgentClient | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(
@@ -138,6 +140,12 @@ def create_app(
             )
     if web is None and settings.web_enabled:
         web = WebClient(settings)
+    if (
+        cline is None
+        and settings.assistant_backend == "cline"
+        and settings.cline_base_url
+    ):
+        cline = ClineAgentClient(settings)
     if skills is None and settings.skills_enabled:
         try:
             skills = SkillStore(settings.skill_dir)
@@ -162,6 +170,7 @@ def create_app(
         tts_cache=tts_cache,
         web=web,
         skills=skills,
+        cline=cline,
     )
 
     app = FastAPI(title="Kartonnen Madam agent", version=VERSION)
@@ -184,7 +193,14 @@ def create_app(
         if authorization != expected:
             raise HTTPException(status_code=401, detail="unauthorized")
 
+    def require_internal(
+        x_madam_internal: str | None = Header(default=None),
+    ) -> None:
+        if settings.internal_token and x_madam_internal != settings.internal_token:
+            raise HTTPException(status_code=401, detail="unauthorized internal")
+
     auth = [Depends(require_auth)]
+    internal_auth = [Depends(require_internal)]
 
     @app.get("/v1/health", response_model=HealthResponse)
     def health() -> HealthResponse:
@@ -211,6 +227,43 @@ def create_app(
             speaker_enabled=speaker is not None,
             auth_enabled=settings.auth_enabled,
         )
+
+    @app.post("/internal/tools/web_search", dependencies=internal_auth)
+    def internal_web_search(payload: dict[str, Any]) -> dict[str, Any]:
+        if web is None:
+            raise HTTPException(status_code=503, detail="web tools disabled")
+        query = str(payload.get("query", "")).strip()
+        if not query:
+            raise HTTPException(status_code=400, detail="query required")
+        limit = int(payload.get("max_results", settings.search_results))
+        try:
+            results = web.search(query, limit)
+        except WebError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {
+            "results": [
+                {
+                    "title": result.title,
+                    "url": result.url,
+                    "snippet": result.snippet,
+                }
+                for result in results
+            ]
+        }
+
+    @app.post("/internal/tools/fetch_page", dependencies=internal_auth)
+    def internal_fetch_page(payload: dict[str, Any]) -> dict[str, Any]:
+        if web is None:
+            raise HTTPException(status_code=503, detail="web tools disabled")
+        url = str(payload.get("url", "")).strip()
+        if not url:
+            raise HTTPException(status_code=400, detail="url required")
+        try:
+            page = web.fetch(url, settings.fetch_max_chars)
+        except WebError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"title": page.title, "url": page.url, "text": page.text}
+
 
     @app.get("/")
     def root() -> dict[str, Any]:

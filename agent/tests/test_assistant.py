@@ -102,6 +102,18 @@ class FakeSkillLLM(FakeChatLLM):
         return self.decision
 
 
+class FakeCline:
+    def __init__(self, reply="Cline antwoord."):
+        self.text = reply
+        self.calls = []
+
+    def reply(self, text, session_id):
+        self.calls.append((text, session_id))
+        from app.providers.cline import ClineReply
+
+        return ClineReply(session_id=session_id, reply=self.text)
+
+
 def wav_bytes():
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as handle:
@@ -112,7 +124,7 @@ def wav_bytes():
     return buffer.getvalue()
 
 
-def make_client(settings, llm, stt=None, tts=None, web=None, skills=None):
+def make_client(settings, llm, stt=None, tts=None, web=None, skills=None, cline=None):
     app = create_app(
         replace(settings, llm_api_key="fake-key", llm_narrate=False),
         llm=llm,
@@ -120,6 +132,7 @@ def make_client(settings, llm, stt=None, tts=None, web=None, skills=None):
         tts=tts,
         web=web,
         skills=skills,
+        cline=cline,
     )
     return TestClient(app), {"Authorization": "Bearer test-token"}
 
@@ -165,6 +178,35 @@ def test_assistant_general_question_uses_llm_and_keeps_session(settings):
     assert fake.chat_calls == 2
     assert fake.histories[1]
     assert fake.histories[1][-1]["role"] == "assistant"
+
+
+def test_cline_backend_routes_freeform_but_not_direct_time(settings):
+    fake = FakeChatLLM()
+    cline = FakeCline("Cline antwoord.")
+    client, headers = make_client(
+        replace(settings, assistant_backend="cline"),
+        fake,
+        cline=cline,
+    )
+    timed = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={"text": "Hoe laat is het?"},
+    )
+    assert timed.status_code == 200
+    assert timed.json()["tool"] == "tool:time"
+    assert not cline.calls
+
+    response = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={"text": "Wat is OpenRouter?"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["tool"] == "cline"
+    assert body["reply"] == "Cline antwoord."
+    assert cline.calls and cline.calls[0][0] == "Wat is OpenRouter?"
 
 
 def test_assistant_audio_turn_uses_stt_tts(settings):

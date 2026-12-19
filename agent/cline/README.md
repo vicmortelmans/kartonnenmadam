@@ -63,11 +63,11 @@ container as `http://madam-cline:8790`.
 
 ## Notes
 
+- `web_search` and `fetch_page` call the Python internal tool bridge, so the
+  existing SearXNG, SSRF and fallback behaviour is preserved.
+- `echo_topic` was a Phase 0 smoke tool and is no longer registered.
 - Cline may generate its own session ID even when one is requested. The sidecar
   aliases the requested ID to the Cline session for the process lifetime.
-- Only text, progress and final events are forwarded to the voice layer;
-  reasoning and token/usage internals are not.
-- The current `echo_topic` tool is a Phase 0 smoke-test tool. The production
-  web bridge and Python adapter are the next migration step.
-- Skills follow Cline's `SKILL.md` format; the old custom `skill.json` format is
-  not read by this sidecar.
+- The Python service uses `/v1/stream` and extracts the final/question events;
+  `ask_question` returns `needs_input`, and the next turn resumes it.
+- The old custom `skill.json` format is not read by this sidecar.

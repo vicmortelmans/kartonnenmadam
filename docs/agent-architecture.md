@@ -114,28 +114,36 @@ Separate general-assistant mode alongside the deterministic game:
   allowed yet.
 * The Pi client uses `--mode assistant` or `MADAM_MODE=assistant`.
 
-### Cline sidecar (Phase 0 scaffold)
+### Cline assistant backend
 
-The general assistant is being migrated from the ad-hoc Python loop to a Cline
-SDK sidecar. The Python service remains the voice gateway; the sidecar is
-internal only.
+The general assistant is now routed through the Cline SDK sidecar by default;
+the legacy Python assistant path remains available with
+`ASSISTANT_BACKEND=legacy` for rollback.
 
 ```text
-agent -> http://madam-cline:8790 -> Node 22 / ClineCore
+agent -> http://cline-agent:8790 -> Node 22 / ClineCore
 ```
 
 * `agent/cline` contains the TypeScript sidecar.
 * `agent/cline/config` is the host-mounted `CLINE_DIR` containing
   `data/settings/cline_mcp_settings.json`, `skills/`, `rules/`, `hooks/` and
   persisted sessions.
-* Skills use Cline's `SKILL.md` format, not the legacy `skill.json` store.
-* Coding tools are disabled by policy. `skills`, `ask_question` and custom
-  tools are enabled.
+* Skills use Cline's `SKILL.md` format. The active `ochtendbriefing` and
+  `woordbruggen-staart-plus-kop` skills were migrated from the legacy store.
+* Coding tools are disabled by policy. `skills`, `ask_question`, `web_search`
+  and `fetch_page` are enabled.
+* `web_search`/`fetch_page` call the Python internal tool bridge, preserving
+  the existing SearXNG, SSRF and RSS/consent-gate behavior.
 * The sidecar forwards only `text-delta`, `progress`, `question`, `final` and
-  `error` events; reasoning/usage internals are not spoken.
-* `ask_question` pauses a run and `/v1/answer` resumes it.
-* The current `echo_topic` tool is a smoke test; the Python adapter and web
-  tool bridge are the next step.
+  `error` events; reasoning and usage internals are not spoken.
+* `ask_question` pauses a run. The API response has
+  `status: "needs_input"` with `question` and `request_id`; the next assistant
+  request in the same session resumes it.
+* Direct time/date/help/repeat commands still bypass the agent.
+* The STT/TTS/audio path is unchanged.
+
+The internal bridge is protected by `MADAM_INTERNAL_TOKEN` and is not a public
+tool endpoint.
 
 ### Skills workspace
 
