@@ -25,6 +25,34 @@ def test_skill_lifecycle(tmp_path):
     assert (tmp_path / "skills" / "audit.jsonl").is_file()
 
 
+def test_skill_update_preserves_slug_and_audits(tmp_path):
+    store = SkillStore(str(tmp_path / "skills"))
+    record = store.create_draft(
+        title="Woordbruggen",
+        description="Oud.",
+        instructions="Oude regel.",
+        triggers=["woordbruggen"],
+    )
+    updated = store.update(
+        record.slug,
+        status="draft",
+        description="Nieuw.",
+        instructions="Nieuwe regel.",
+        triggers=["woordbruggen", "brug"],
+    )
+    assert updated.slug == record.slug
+    assert updated.status == "draft"
+    assert updated.description == "Nieuw."
+    assert updated.instructions == "Nieuwe regel."
+    assert updated.triggers == ["woordbruggen", "brug"]
+    assert "Nieuwe regel." in (
+        tmp_path / "skills" / "drafts" / record.slug / "SKILL.md"
+    ).read_text()
+    assert '"action": "update"' in (
+        tmp_path / "skills" / "audit.jsonl"
+    ).read_text()
+
+
 def test_skill_store_rejects_paths_and_empty_content(tmp_path):
     store = SkillStore(str(tmp_path / "skills"))
     with pytest.raises(SkillError):

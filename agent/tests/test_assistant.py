@@ -261,6 +261,43 @@ def test_assistant_web_denial_without_topic_is_corrected(settings):
     assert not web.searches
 
 
+def test_assistant_updates_skill(settings, tmp_path):
+    store = SkillStore(str(tmp_path / "skills"))
+    record = store.create_draft(
+        title="Woordbruggen",
+        description="Oud.",
+        instructions="Oude regel.",
+        triggers=["woordbruggen"],
+    )
+    store.activate(record.slug)
+    fake = FakeSkillLLM()
+    fake.decision = ToolCall(
+        "update_skill",
+        {
+            "slug": record.slug,
+            "status": "active",
+            "instructions": "Nieuwe, nauwkeurige regel.",
+            "triggers": ["woordbruggen"],
+        },
+    )
+    client, headers = make_client(settings, fake, skills=store)
+    response = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={
+            "text": (
+                "Werk de vaardigheid woordbruggen bij met deze nauwkeurige "
+                "regel."
+            )
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["tool"] == "tool:update_skill"
+    active = store.list("active")[0]
+    assert active.instructions == "Nieuwe, nauwkeurige regel."
+
+
 def test_active_skill_alias_matches_spoken_title(settings, tmp_path):
     store = SkillStore(str(tmp_path / "skills"))
     draft = store.create_draft(

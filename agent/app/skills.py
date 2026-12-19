@@ -70,6 +70,37 @@ SKILL_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "update_skill",
+            "description": (
+                "Werk een bestaande vaardigheid bij na een expliciet verzoek "
+                "van de gebruiker. Behoud de slug; wijzig alleen de opgegeven "
+                "velden. Schrijf tekst/regels, geen code."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string"},
+                    "status": {
+                        "type": "string",
+                        "enum": ["draft", "active"],
+                    },
+                    "title": {"type": "string"},
+                    "description": {"type": "string"},
+                    "instructions": {"type": "string"},
+                    "triggers": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": MAX_TRIGGERS,
+                    },
+                },
+                "required": ["slug"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "activate_skill",
             "description": (
                 "Activeer een bestaande concept-vaardigheid. Alleen na een "
@@ -226,6 +257,71 @@ class SkillStore:
         shutil.move(str(source), str(target))
         self._audit("activate", record.slug)
         return self._read("active", record.slug)
+
+    def update(
+        self,
+        slug: str,
+        *,
+        status: str = "active",
+        title: str | None = None,
+        description: str | None = None,
+        instructions: str | None = None,
+        triggers: list[str] | None = None,
+    ) -> SkillRecord:
+        """Update an existing draft or active record in place."""
+        if status not in {"draft", "active"}:
+            raise SkillError("ongeldige skillstatus")
+        record = self._read(status, slug)
+        new_title = (
+            re.sub(r"\s+", " ", title or "").strip()[:MAX_TITLE]
+            if title is not None
+            else record.title
+        )
+        new_description = (
+            re.sub(r"\s+", " ", description or "").strip()[:MAX_DESCRIPTION]
+            if description is not None
+            else record.description
+        )
+        new_instructions = (
+            (instructions or "").strip()[:MAX_INSTRUCTIONS]
+            if instructions is not None
+            else record.instructions
+        )
+        if triggers is None:
+            new_triggers = record.triggers
+        else:
+            new_triggers = [
+                re.sub(r"\s+", " ", str(item)).strip()[:80]
+                for item in triggers
+                if str(item).strip()
+            ][:MAX_TRIGGERS]
+        if not new_title or not new_instructions:
+            raise SkillError("titel en instructies zijn verplicht")
+        directory = self._inside(
+            (self.drafts if status == "draft" else self.active) / record.slug
+        )
+        data = {
+            "slug": record.slug,
+            "title": new_title,
+            "description": new_description,
+            "instructions": new_instructions,
+            "triggers": new_triggers,
+            "created_at": record.created_at,
+        }
+        (directory / "skill.json").write_text(
+            json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        (directory / "SKILL.md").write_text(
+            f"# {new_title}\n\n{new_description}\n\n"
+            f"## Instructies\n\n{new_instructions}\n",
+            encoding="utf-8",
+        )
+        self._audit(
+            "update",
+            record.slug,
+            {"status": status, "title": new_title},
+        )
+        return self._read(status, record.slug)
 
     def active_prompt(self, max_chars: int = 3000) -> str:
         chunks: list[str] = []

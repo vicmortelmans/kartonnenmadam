@@ -74,11 +74,16 @@ WEB_DENIAL_RE = re.compile(
     flags=re.IGNORECASE,
 )
 SKILL_MANAGEMENT_RE = re.compile(
-    r"\b(vaardigheden?|skills?|concept(?:en)?|activeer|activeren|"
-    r"aanleren|leer)\b",
+    r"\b(vaardighe(?:id|den)|skills?|concept(?:en)?|activeer|activeren|"
+    r"aanleren|leer|update|bijwerken|aanpassen|wijzig(?:en)?)\b",
     flags=re.IGNORECASE,
 )
-SKILL_TOOL_NAMES = {"create_skill_draft", "activate_skill", "list_skills"}
+SKILL_TOOL_NAMES = {
+    "create_skill_draft",
+    "update_skill",
+    "activate_skill",
+    "list_skills",
+}
 
 SKILL_SYSTEM = """Je kunt concept-vaardigheden maken en bestaande concepten
 activeren. Doe dit alleen als de gebruiker daar expliciet om vraagt. Schrijf
@@ -219,6 +224,24 @@ class AssistantService:
                     f"(slug {record.slug}). Zeg 'activeer skill {record.slug}' "
                     "om het te activeren.",
                     "tool:create_skill_draft",
+                )
+            if name == "update_skill":
+                status = str(arguments.get("status", "active"))
+                triggers = arguments.get("triggers")
+                if isinstance(triggers, str):
+                    triggers = [triggers]
+                record = self.skills.update(
+                    str(arguments.get("slug", "")),
+                    status=status,
+                    title=arguments.get("title"),
+                    description=arguments.get("description"),
+                    instructions=arguments.get("instructions"),
+                    triggers=triggers,
+                )
+                return (
+                    f"De vaardigheid {record.title} is bijgewerkt "
+                    f"({record.status}, slug {record.slug}).",
+                    "tool:update_skill",
                 )
             if name == "activate_skill":
                 record = self.skills.activate(str(arguments.get("slug", "")))
@@ -432,7 +455,11 @@ class AssistantService:
             clean,
             flags=re.IGNORECASE,
         )
-        matched_skill = self.skills.match(skill_text) if self.skills else None
+        matched_skill = (
+            self.skills.match(skill_text)
+            if self.skills and not skill_management
+            else None
+        )
         if reply is None and matched_skill is not None and self.llm is not None:
             try:
                 reply = self.llm.chat(

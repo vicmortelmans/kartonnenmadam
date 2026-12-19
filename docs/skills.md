@@ -59,9 +59,13 @@ changing `SKILL.md` alone does **not** change what the agent uses. Edit
 3. **Activate** — a separate explicit “activeer skill <slug>” command moves the
    draft to `active/`. The active skill's instructions are added to the
    assistant's system prompt.
-4. **Use** — when a trigger appears in a request, the assistant follows that
+4. **Update** — “werk de vaardigheid <slug> bij …” changes an existing draft or
+   active record in place. The slug is preserved; `skill.json` and `SKILL.md`
+   are rewritten and an audit entry is added. Skill-management tools are only
+   available for explicit skill requests.
+5. **Use** — when a trigger appears in a request, the assistant follows that
    skill's instructions without an unnecessary web search.
-5. **Audit** — create/activate events are appended to `audit.jsonl`.
+6. **Audit** — create/activate/update events are appended to `audit.jsonl`.
 
 There is deliberately no voice-to-code path. The next layer may add executable
 skills through isolated MCP servers and a sandbox, with review/approval.
@@ -72,6 +76,7 @@ skills through isolated MCP servers and a sandbox, with review/approval.
 “Welke vaardigheden heb je?”
 “Leer een nieuwe vaardigheid: maak een ochtendbriefing met tijd, datum en een korte groet.”
 “Activeer skill ochtendbriefing.”
+“Werk de vaardigheid ochtendbriefing bij: noem ook de weersverwachting.”
 “Doe de ochtendbriefing.”
 ```
 
@@ -81,8 +86,8 @@ skills through isolated MCP servers and a sandbox, with review/approval.
 * Slugs are generated from titles and checked against a strict pattern.
 * Paths are resolved and confined to the skills root; traversal is rejected.
 * Skills are never imported or executed as Python.
-* Web content cannot create or activate a skill; only an explicit user request
-  through the tool path can do that.
+* Web content cannot create, activate or update a skill; only an explicit user
+  request through the tool path can do that.
 * A text/web review UI is deferred; voice activation is the current approval
   mechanism.
 * Manual host edits are possible, but `skill.json` remains the canonical record;
