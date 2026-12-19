@@ -261,6 +261,61 @@ def test_assistant_web_denial_without_topic_is_corrected(settings):
     assert not web.searches
 
 
+def test_active_skill_alias_matches_spoken_title(settings, tmp_path):
+    store = SkillStore(str(tmp_path / "skills"))
+    draft = store.create_draft(
+        title="Woordbruggen: staart plus kop",
+        description="Woordspel.",
+        instructions="Gebruik de staart van het eerste woord en de kop van het tweede.",
+        triggers=["woordbruggen"],
+    )
+    store.activate(draft.slug)
+    fake = FakeChatLLM()
+    client, headers = make_client(settings, fake, skills=store)
+    response = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={"text": "Wat zijn de spelregels van Woord Brugge volgens jou?"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["tool"] == f"skill:{draft.slug}"
+    assert fake.chat_calls == 1
+
+
+def test_skill_tools_are_ignored_for_non_skill_question(settings, tmp_path):
+    store = SkillStore(str(tmp_path / "skills"))
+    fake = FakeSkillLLM()
+    fake.decision = ToolCall("list_skills", {})
+    client, headers = make_client(settings, fake, skills=store)
+    response = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={"text": "Wat is de hoofdstad van Frankrijk?"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["tool"] != "tool:list_skills"
+
+
+def test_skill_list_is_allowed_for_explicit_skill_question(settings, tmp_path):
+    store = SkillStore(str(tmp_path / "skills"))
+    store.create_draft(
+        title="Ochtendbriefing",
+        description="Korte briefing.",
+        instructions="Noem tijd en datum.",
+    )
+    fake = FakeSkillLLM()
+    fake.decision = ToolCall("list_skills", {})
+    client, headers = make_client(settings, fake, skills=store)
+    response = client.post(
+        "/v1/assistant",
+        headers=headers,
+        json={"text": "Welke vaardigheden heb je?"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["tool"] == "tool:list_skills"
+
+
 def test_assistant_never_speaks_textual_tool_call(settings):
     fake = FakeChatLLM()
     fake.chat = lambda system, user, history=None: (

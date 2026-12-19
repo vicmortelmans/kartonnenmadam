@@ -120,6 +120,11 @@ Separate general-assistant mode alongside the deterministic game:
   `drafts/<slug>/`, `active/<slug>/`, and `audit.jsonl`.
 * The assistant can list skills, create a draft, and activate it on explicit
   request. Active skill instructions are added to the assistant system prompt.
+  Skill-management tools are only exposed when the request explicitly mentions
+  skills, a concept, activation or learning; a stray `list_skills` choice is
+  ignored for ordinary questions.
+* Active skill triggers are matched against normalized spoken forms, e.g.
+  “Woord Brugge” is normalized to `woordbruggen`.
 * A triggered active skill is routed through the model without an unnecessary
   web search.
 * No Python is imported or executed. The store enforces a path jail, bounded

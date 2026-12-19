@@ -73,6 +73,12 @@ WEB_DENIAL_RE = re.compile(
     r"(opzoek|zoek)|niet\s+opzoek|geen\s+wikipedia)",
     flags=re.IGNORECASE,
 )
+SKILL_MANAGEMENT_RE = re.compile(
+    r"\b(vaardigheden?|skills?|concept(?:en)?|activeer|activeren|"
+    r"aanleren|leer)\b",
+    flags=re.IGNORECASE,
+)
+SKILL_TOOL_NAMES = {"create_skill_draft", "activate_skill", "list_skills"}
 
 SKILL_SYSTEM = """Je kunt concept-vaardigheden maken en bestaande concepten
 activeren. Doe dit alleen als de gebruiker daar expliciet om vraagt. Schrijf
@@ -175,6 +181,9 @@ class AssistantService:
                 "Ja, ik kan het web doorzoeken. Waarover wil je informatie?",
             )
         return None, None
+
+    def _skill_management_requested(self, text: str) -> bool:
+        return bool(SKILL_MANAGEMENT_RE.search(text or ""))
 
     def _system_prompt(self) -> str:
         now = _now_local()
@@ -416,7 +425,14 @@ class AssistantService:
         history = self.repo.history(session, limit=8)
         tool, reply = self._direct_reply(clean, session)
         sources: list[dict[str, str]] = []
-        matched_skill = self.skills.match(clean) if self.skills else None
+        skill_management = self._skill_management_requested(clean)
+        skill_text = re.sub(
+            r"\bwoord\s*brug(?:ge|gen)\b",
+            "woordbruggen",
+            clean,
+            flags=re.IGNORECASE,
+        )
+        matched_skill = self.skills.match(skill_text) if self.skills else None
         if reply is None and matched_skill is not None and self.llm is not None:
             try:
                 reply = self.llm.chat(
@@ -438,7 +454,7 @@ class AssistantService:
             tools: list[dict[str, Any]] = []
             if self.web is not None and self.settings.web_enabled:
                 tools.extend(WEB_TOOLS)
-            if self.skills is not None:
+            if self.skills is not None and skill_management:
                 tools.extend(SKILL_TOOLS)
             decision = None
             if tools:
@@ -464,8 +480,12 @@ class AssistantService:
                     decision = None
             if decision is not None:
                 name = getattr(decision, "name", "")
-                if name in {"create_skill_draft", "activate_skill", "list_skills"}:
+                if name in SKILL_TOOL_NAMES and skill_management:
                     reply, tool = self._run_skill_tool(decision)
+                elif name in SKILL_TOOL_NAMES:
+                    logger.info(
+                        "ignoring skill tool %s for non-skill request", name
+                    )
                 elif name in {"web_search", "fetch_page"}:
                     context = None
                     try:
