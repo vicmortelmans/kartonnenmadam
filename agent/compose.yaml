@@ -22,3 +22,30 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  cline-agent:
+    build: ./cline
+    container_name: madam-cline
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      CLINE_DIR: /config
+      CLINE_DATA_DIR: /config/data
+      CLINE_WORKSPACE: /workspace
+      CLINE_PROVIDER_ID: openrouter
+      CLINE_MODEL_ID: deepseek/deepseek-v4.1-flash-1017
+      CLINE_API_KEY_FILE: /run/secrets/openrouter.key
+      CLINE_PORT: "8790"
+    volumes:
+      - ./cline/config:/config
+      - ./cline/workspace:/workspace
+      - ${OPENROUTER_KEY_FILE:-./secrets/openrouter.key}:/run/secrets/openrouter.key:ro
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8790/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3

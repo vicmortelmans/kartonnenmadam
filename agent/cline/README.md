@@ -1,0 +1,73 @@
+# madam-cline sidecar
+
+Node 22 / TypeScript sidecar that runs the Cline SDK agent for the Kartonnen
+Madam voice service. The Python FastAPI service remains responsible for STT,
+TTS, audio, game logic and the public API.
+
+## Runtime
+
+```text
+madam-agent (Python/FastAPI)  :8787   public
+        │ internal HTTP
+        ▼
+madam-cline (Node/Cline SDK) :8790   internal only
+```
+
+The sidecar uses `ClineCore` in local mode. Coding tools (`read_files`,
+`run_commands`, `editor`, `apply_patch`, `search_codebase`,
+`fetch_web_content`) are disabled by policy. Skills, `ask_question` and custom
+tools are enabled.
+
+## Host-mounted configuration
+
+`CLINE_DIR=/config`:
+
+```text
+agent/cline/config/
+  data/settings/cline_mcp_settings.json
+  data/db/                        # sessions database
+  data/sessions/                  # session artifacts
+  skills/<slug>/SKILL.md
+  rules/
+  hooks/
+  plugins/
+```
+
+`agent/cline/workspace` is mounted at `/workspace`.
+
+These paths are on the host. Edit skills or MCP settings directly; the sidecar
+reads them without rebuilding the image. `data/` and `workspace/` are runtime
+state and ignored by git.
+
+## API
+
+- `GET /health`
+- `POST /v1/run` — `{text, session_id?}` → final reply
+- `POST /v1/stream` — NDJSON events: `session`, `text-delta`, `progress`,
+  `question`, `final`, `error`
+- `POST /v1/answer` — `{request_id, answer}` to resume an `ask_question` call
+
+The `ask_question` event contains a `request_id`; the voice layer speaks the
+question and posts the next transcript to `/v1/answer`.
+
+## Build and run
+
+```bash
+cd agent
+docker compose build cline-agent
+docker compose up -d cline-agent
+```
+
+The sidecar is not published on a host port; it is reachable from the Python
+container as `http://madam-cline:8790`.
+
+## Notes
+
+- Cline may generate its own session ID even when one is requested. The sidecar
+  aliases the requested ID to the Cline session for the process lifetime.
+- Only text, progress and final events are forwarded to the voice layer;
+  reasoning and token/usage internals are not.
+- The current `echo_topic` tool is a Phase 0 smoke-test tool. The production
+  web bridge and Python adapter are the next migration step.
+- Skills follow Cline's `SKILL.md` format; the old custom `skill.json` format is
+  not read by this sidecar.

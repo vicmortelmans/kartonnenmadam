@@ -1,0 +1,7 @@
+# Runtime data and secrets stay on the host.
+config/data/
+config/workspace/
+workspace/
+node_modules/
+dist/
+*.log

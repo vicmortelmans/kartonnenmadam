@@ -114,7 +114,32 @@ Separate general-assistant mode alongside the deterministic game:
   allowed yet.
 * The Pi client uses `--mode assistant` or `MADAM_MODE=assistant`.
 
+### Cline sidecar (Phase 0 scaffold)
+
+The general assistant is being migrated from the ad-hoc Python loop to a Cline
+SDK sidecar. The Python service remains the voice gateway; the sidecar is
+internal only.
+
+```text
+agent -> http://madam-cline:8790 -> Node 22 / ClineCore
+```
+
+* `agent/cline` contains the TypeScript sidecar.
+* `agent/cline/config` is the host-mounted `CLINE_DIR` containing
+  `data/settings/cline_mcp_settings.json`, `skills/`, `rules/`, `hooks/` and
+  persisted sessions.
+* Skills use Cline's `SKILL.md` format, not the legacy `skill.json` store.
+* Coding tools are disabled by policy. `skills`, `ask_question` and custom
+  tools are enabled.
+* The sidecar forwards only `text-delta`, `progress`, `question`, `final` and
+  `error` events; reasoning/usage internals are not spoken.
+* `ask_question` pauses a run and `/v1/answer` resumes it.
+* The current `echo_topic` tool is a smoke test; the Python adapter and web
+  tool bridge are the next step.
+
 ### Skills workspace
+
+
 
 * Declarative skills live under the mounted `/workspace/skills` volume:
   `drafts/<slug>/`, `active/<slug>/`, and `audit.jsonl`.
