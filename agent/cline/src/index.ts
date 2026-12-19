@@ -404,7 +404,7 @@ async function runSession(
     const canonical = sessionAliases.get(sessionId) || sessionId;
     const existing = await cline.get(canonical).catch(() => undefined);
     if (!existing) {
-      const started = await cline.start({
+      const startPromise = cline.start({
         sessionId,
         prompt: text,
         interactive: true,
@@ -431,6 +431,30 @@ async function runSession(
         },
         toolPolicies: toolPolicies(),
       });
+      // Cline's start promise may wait for an ask_question answer. Do not make
+      // the HTTP stream depend on it: the question event must close the stream
+      // so the voice layer can speak the question and send the next turn.
+      startPromise.catch((error: unknown) => {
+        state.emit({
+          type: "error",
+          error: error instanceof Error ? error.message : String(error),
+        });
+        state.finish("");
+      });
+      const startOutcome = await Promise.race([
+        startPromise.then(() => "started"),
+        state.questionPromise.then(() => "question"),
+        new Promise<string>((_, reject) =>
+          setTimeout(
+            () => reject(new Error("agent start timed out")),
+            REQUEST_TIMEOUT_MS,
+          ),
+        ),
+      ]);
+      if (startOutcome === "question") {
+        return state;
+      }
+      const started = await startPromise;
       if (started.sessionId !== sessionId) {
         const canonical = started.sessionId;
         sessions.set(canonical, state);
@@ -442,8 +466,28 @@ async function runSession(
         }
       }
     } else {
-      const canonical = sessionAliases.get(sessionId) || sessionId;
-      await cline.send({ sessionId: canonical, prompt: text });
+      const sendPromise = cline.send({ sessionId: canonical, prompt: text });
+      sendPromise.catch((error: unknown) => {
+        state.emit({
+          type: "error",
+          error: error instanceof Error ? error.message : String(error),
+        });
+        state.finish("");
+      });
+      const sendOutcome = await Promise.race([
+        sendPromise.then(() => "sent"),
+        state.questionPromise.then(() => "question"),
+        new Promise<string>((_, reject) =>
+          setTimeout(
+            () => reject(new Error("agent send timed out")),
+            REQUEST_TIMEOUT_MS,
+          ),
+        ),
+      ]);
+      if (sendOutcome === "question") {
+        return state;
+      }
+      await sendPromise;
     }
     const outcome = await Promise.race([
       state.donePromise.then(() => "done"),
