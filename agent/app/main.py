@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import (
     Depends,
@@ -261,7 +261,21 @@ def create_app(
         try:
             page = web.fetch(url, settings.fetch_max_chars)
         except WebError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            host = urlsplit(url).hostname or ""
+            if host:
+                for path in ("/rss.xml", "/feed", "/rss"):
+                    try:
+                        page = web.fetch(
+                            f"https://{host}{path}",
+                            settings.fetch_max_chars,
+                        )
+                        break
+                    except WebError:
+                        continue
+                else:
+                    raise HTTPException(status_code=502, detail=str(exc)) from exc
+            else:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"title": page.title, "url": page.url, "text": page.text}
 
 
