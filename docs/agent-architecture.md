@@ -128,8 +128,13 @@ agent -> http://cline-agent:8790 -> Node 22 / ClineCore
 * `agent/cline/config` is the host-mounted `CLINE_DIR` containing
   `data/settings/cline_mcp_settings.json`, `skills/`, `rules/`, `hooks/` and
   persisted sessions.
-* Skills use Cline's `SKILL.md` format. The active `ochtendbriefing` and
-  `woordbruggen-staart-plus-kop` skills were migrated from the legacy store.
+* Skills use Cline's `SKILL.md` format. The SDK parses the YAML frontmatter
+  strictly: quote descriptions containing `:` (for example
+  `description: " ... Gebruik bij: ..."`), otherwise the skill is silently
+  omitted from the model catalog. The VS Code UI may show a skill that the
+  strict SDK loader rejects.
+* The sidecar relies on Cline's native `skills` tool/catalog; it does not add a
+  separate bespoke list tool.
 * Coding tools are disabled by policy. `skills`, `ask_question`, `web_search`
   and `fetch_page` are enabled.
 * `web_search`/`fetch_page` call the Python internal tool bridge, preserving

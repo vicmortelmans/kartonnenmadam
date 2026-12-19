@@ -23,10 +23,8 @@ const SYSTEM_PROMPT = `Je bent Kartonnen Madam, een Nederlandse stemassistent.
 Antwoord in één of twee korte, gesproken zinnen. Gebruik geen markdown,
 tabellen of lange URL's. Verzin geen feiten. Je hebt webtoegang via de
 beschikbare hulpmiddelen. Gebruik een vaardigheid als de beschrijving bij de
-vraag past. Als de gebruiker vraagt welke vaardigheden je hebt, gebruik je
-list_skills om de opgeslagen skills te tonen. Als je informatie mist, stel dan
-één korte verduidelijkende vraag met de ask_question-tool en wacht op het
-antwoord.`;
+vraag past. Als je informatie mist, stel dan één korte verduidelijkende vraag
+met de ask_question-tool en wacht op het antwoord.`;
 
 function readApiKey(): string {
   const envKey = process.env.CLINE_API_KEY?.trim();
@@ -260,34 +258,6 @@ async function bridge(path: string, payload: unknown): Promise<any> {
   return JSON.parse(text);
 }
 
-function skillCatalog(): Array<{ slug: string; name: string; description: string }> {
-  const skillsDir = join(CLINE_DIR, "skills");
-  if (!existsSync(skillsDir)) return [];
-  const catalog: Array<{ slug: string; name: string; description: string }> = [];
-  for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const skillFile = join(skillsDir, entry.name, "SKILL.md");
-    if (!existsSync(skillFile)) continue;
-    const text = readFileSync(skillFile, "utf8");
-    const name = /^name:\s*(.+)$/m.exec(text)?.[1]?.trim() || entry.name;
-    const description =
-      /^description:\s*(.+)$/m.exec(text)?.[1]?.trim() || "";
-    catalog.push({ slug: entry.name, name, description });
-  }
-  return catalog.sort((a, b) => a.slug.localeCompare(b.slug));
-}
-
-const listSkillsTool = createTool({
-  name: "list_skills",
-  description:
-    "Toon de opgeslagen vaardigheden (skills) met naam en korte beschrijving. " +
-    "Gebruik dit als de gebruiker vraagt welke vaardigheden je hebt.",
-  inputSchema: z.object({}),
-  async execute() {
-    return JSON.stringify({ skills: skillCatalog() });
-  },
-});
-
 const webSearchTool = createTool({
   name: "web_search",
   description:
@@ -456,7 +426,7 @@ async function runSession(
           enableWebFetch: false,
           enableApplyPatch: false,
           enableEditor: false,
-          extraTools: [listSkillsTool, webSearchTool, fetchPageTool],
+          extraTools: [webSearchTool, fetchPageTool],
           maxIterations: 8,
         },
         toolPolicies: toolPolicies(),

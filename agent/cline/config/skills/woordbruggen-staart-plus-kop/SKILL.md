@@ -1,6 +1,6 @@
 ---
 name: woordbruggen-staart-plus-kop
-description: Spelmodus waarbij de speler twee woorden noemt en de assistent een nieuw woord vormt uit een aaneengesloten staart van het eerste woord en een aaneengesloten kop van het tweede woord. Gebruik bij: woordspel, woordbruggen, woord brugge, maak een woord van twee woorden, staart en kop van woorden, letters combineren tot een woord.
+description: "Spelmodus waarbij de speler twee woorden noemt en de assistent een nieuw woord vormt uit een aaneengesloten staart van het eerste woord en een aaneengesloten kop van het tweede woord. Gebruik bij: woordspel, woordbruggen, woord brugge, maak een woord van twee woorden, staart en kop van woorden, letters combineren tot een woord."
 ---
 
 Start de spelmodus zodra de gebruiker om dit woordspel vraagt of twee woorden noemt met de bedoeling er een nieuw woord van te maken.

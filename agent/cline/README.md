@@ -70,4 +70,8 @@ container as `http://madam-cline:8790`.
   aliases the requested ID to the Cline session for the process lifetime.
 - The Python service uses `/v1/stream` and extracts the final/question events;
   `ask_question` returns `needs_input`, and the next turn resumes it.
-- The old custom `skill.json` format is not read by this sidecar.
+- Skills use Cline's `SKILL.md` format. YAML frontmatter is parsed strictly by
+  the SDK; quote descriptions containing `:` or the skill is silently omitted
+  from the catalog.
+- The sidecar uses Cline's native skill catalog/tool; there is no separate
+  custom list-skills tool.
