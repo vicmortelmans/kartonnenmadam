@@ -74,12 +74,15 @@ curl -sS -D /tmp/madam.headers \
 ```
 
 * Input: 16-bit PCM WAV, mono or stereo, 8–48 kHz, 0.2–30 s (max 15 MB).
-* STT: Google Cloud STT `nl-BE` by default; `STT_PROVIDER=groq` selects
-  Whisper (`whisper-large-v3`), which strips the language to `nl`.
+* STT: Google Cloud STT `nl-BE` by default, using the
+  `command_and_search` model; `STT_PROVIDER=groq` selects Whisper
+  (`whisper-large-v3`), which strips the language to `nl`.
 * Agent: deterministic game semantics; the existing LLM path is used for
   free-form text.
 * TTS: Google Chirp3-HD `nl-BE`, `LINEAR16` 24 kHz, cached by text+voice hash
-  under `MADAM_TTS_CACHE_DIR` (`/data/tts`).
+  under `MADAM_TTS_CACHE_DIR` (`/data/tts`). TTS peaks are normalized because
+  Chirp3 occasionally returns a valid but extremely quiet take for very short
+  replies such as “Ja.”; near-silent cache entries are resynthesized.
 * Errors: `400` bad/empty WAV, `401` auth, `404` unknown game, `413` too large,
   `422` no speech, `502` provider failure, `503` STT/TTS not configured.
 
@@ -138,12 +141,21 @@ agent -> http://cline-agent:8790 -> Node 22 / ClineCore
   `description: " ... Gebruik bij: ..."`), otherwise the skill is silently
   omitted from the model catalog. The VS Code UI may show a skill that the
   strict SDK loader rejects.
-* `skills`/`list_skills` expose the native catalog. `update_skill` and
-  `create_skill` write corrected `SKILL.md` content under `/config/skills`
-  after an explicit user request; they validate slugs, quote YAML values and
-  append to `skills/audit.jsonl`.
-* Coding tools are disabled by policy. `skills`, `ask_question`, `web_search`
-  and `fetch_page` are enabled.
+* `skills` exposes the native catalog. Skill editing uses Cline's native
+  `read_files` and `editor` tools, the same file tool set used by
+  the VS Code agent. The host skills directory is bind-mounted at
+  `/workspace/skills` as well as `/config/skills`, so the agent edits
+  `skills/<slug>/SKILL.md` with normal workspace-relative paths.
+* There is no separate skill-editing MCP server. `run_commands`,
+  `fetch_web_content` and `search_codebase` remain disabled; `skills`,
+  `ask_question`, `read_files`, `editor`, `web_search` and
+  `fetch_page` are enabled. Cline exposes one of `editor` or `apply_patch`
+  depending on which variant is enabled; this sidecar selects `editor`.
+* Cline's native editor accepts absolute paths by design, while the sidecar has
+  no interactive VS Code approval layer. The system prompt restricts the agent
+  to relative paths inside `/workspace`. If hard enforcement is required later,
+  it belongs in a generic workspace-path executor shared by all file tools, not
+  in a one-off skills API.
 * `web_search`/`fetch_page` call the Python internal tool bridge, preserving
   the existing SearXNG, SSRF and RSS/consent-gate behavior.
 * The sidecar forwards only `text-delta`, `progress`, `question`, `final` and

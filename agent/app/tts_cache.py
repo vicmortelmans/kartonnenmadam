@@ -10,8 +10,11 @@ import hashlib
 import os
 from pathlib import Path
 
+from app.audio import normalize_tts_wav, wav_peak
 from app.db import TTSCacheRepository
 from app.providers.tts import TTSClient, TTSError
+
+MIN_CACHED_TTS_PEAK = 1000
 
 
 class TTSCache:
@@ -42,11 +45,19 @@ class TTSCache:
             except OSError:
                 audio = b""
             if len(audio) > 44:
-                return audio, True
+                # Older cache entries may contain a very quiet provider take
+                # (e.g. the single word "Ja."). A near-silent cached file is
+                # treated as a miss and resynthesized; audible but quiet files
+                # are normalized in memory. Silence is left as-is so test
+                # fixtures and genuine silence keep their cache-hit behavior.
+                peak = wav_peak(audio)
+                if peak == 0 or peak >= MIN_CACHED_TTS_PEAK:
+                    return normalize_tts_wav(audio), True
 
         audio = client.synthesize(text)
         if len(audio) <= 44:
             raise TTSError("TTS generated an empty WAV")
+        audio = normalize_tts_wav(audio)
         path = self.directory / f"{key}.wav"
         temporary = path.with_suffix(".wav.tmp")
         temporary.write_bytes(audio)

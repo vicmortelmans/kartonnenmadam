@@ -42,6 +42,7 @@ services:
       MADAM_INTERNAL_TOKEN: ${MADAM_INTERNAL_TOKEN:-}
     volumes:
       - ./cline/config:/config
+      - ./cline/config/skills:/workspace/skills
       - ./cline/workspace:/workspace
       - ${OPENROUTER_KEY_FILE:-./secrets/openrouter.key}:/run/secrets/openrouter.key:ro
     healthcheck:

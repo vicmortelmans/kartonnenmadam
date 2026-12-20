@@ -13,6 +13,21 @@ import wave
 import numpy as np
 
 
+def wav_peak(audio: bytes) -> int:
+    """Return the absolute peak of a 16-bit PCM WAV, or 0 if it is empty."""
+    if not audio:
+        return 0
+    try:
+        with wave.open(io.BytesIO(audio), "rb") as source:
+            frames = source.readframes(source.getnframes())
+    except (wave.Error, EOFError):
+        return 0
+    if not frames:
+        return 0
+    samples = np.frombuffer(frames, dtype="<i2")
+    return int(np.max(np.abs(samples.astype(np.int32)))) if samples.size else 0
+
+
 def normalize_peak_wav(
     audio: bytes,
     *,
@@ -53,3 +68,22 @@ def normalize_peak_wav(
         target_wav.setframerate(rate)
         target_wav.writeframes(normalized.tobytes())
     return buffer.getvalue()
+
+
+def normalize_tts_wav(
+    audio: bytes,
+    *,
+    target_peak: float = 0.9,
+    max_gain: float = 256.0,
+) -> bytes:
+    """Normalize a TTS WAV to an audible, consistent level.
+
+    Google Chirp3-HD occasionally returns a valid but extremely quiet WAV for
+    very short utterances (for example the single word ``Ja.``).  The file is
+    otherwise playable, so amplifying it is preferable to speaking an audible
+    silence.  ``max_gain`` bounds amplification of pure noise; silence remains
+    untouched.
+    """
+    return normalize_peak_wav(
+        audio, target_peak=target_peak, max_gain=max_gain
+    )

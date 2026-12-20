@@ -13,10 +13,16 @@ madam-agent (Python/FastAPI)  :8787   public
 madam-cline (Node/Cline SDK) :8790   internal only
 ```
 
-The sidecar uses `ClineCore` in local mode. Coding tools (`read_files`,
-`run_commands`, `editor`, `apply_patch`, `search_codebase`,
-`fetch_web_content`) are disabled by policy. Skills, `ask_question` and custom
-tools are enabled.
+The sidecar uses `ClineCore` in local mode. Cline's native file tools
+(`read_files`, `editor`) are enabled; `run_commands`, `fetch_web_content` and
+`search_codebase` remain disabled by policy. Skills, `ask_question`, the web
+bridge and the native file tools are enabled.
+
+The agent's workspace is `/workspace`. The host skills directory is mounted
+there as `/workspace/skills`, alongside the existing
+`/workspace` game-project area. The native Cline file tools therefore use the
+same implementations and tool names as the VS Code agent, while the sidecar
+does not need a separate file-editing service.
 
 ## Host-mounted configuration
 
@@ -33,7 +39,9 @@ agent/cline/config/
   plugins/
 ```
 
-`agent/cline/workspace` is mounted at `/workspace`.
+`agent/cline/workspace` is mounted at `/workspace`; the host skills directory
+`agent/cline/config/skills` is additionally mounted at `/workspace/skills` so
+the native file tools can edit skills with workspace-relative paths.
 
 These paths are on the host. Edit skills or MCP settings directly; the sidecar
 reads them without rebuilding the image. `data/` and `workspace/` are runtime
@@ -73,9 +81,17 @@ container as `http://madam-cline:8790`.
 - Skills use Cline's `SKILL.md` format. YAML frontmatter is parsed strictly by
   the SDK; quote descriptions containing `:` or the skill is silently omitted
   from the catalog.
-- Skill management tools: `list_skills`, `update_skill`, `create_skill`. They
-  write only under `/config/skills`, validate the slug, quote YAML values, and
-  append to `skills/audit.jsonl`. The agent can therefore save corrected rules
-  into an existing skill after an explicit request.
+- Skill management is delegated to Cline's native file tools, not to a
+  sidecar-specific API or MCP server. The agent uses `read_files` to inspect an
+  existing `SKILL.md` and `editor` to change it after an explicit request.
+  Paths are relative to `/workspace`; skills live under
+  `/workspace/skills/<slug>/SKILL.md`.
 - The native `skills` tool remains responsible for invoking/loading a skill;
-  `update_skill`/`create_skill` only change the host-mounted files.
+  the file tools only change the host-mounted files.
+- Cline's native editor accepts absolute paths as well as paths relative to the
+  workspace. The sidecar does not have VS Code's interactive approval layer, so
+  the system prompt restricts the agent to relative paths inside `/workspace`.
+  If stronger enforcement is needed later, add a generic workspace-path
+  executor around the native tools rather than a separate editing endpoint.
+- The `/workspace/skills` mount is the same host directory as
+  `/config/skills`; editing one updates the other.

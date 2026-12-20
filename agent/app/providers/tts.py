@@ -11,6 +11,7 @@ import logging
 import wave
 from typing import Protocol
 
+from app.audio import normalize_tts_wav
 from app.config import Settings
 
 logger = logging.getLogger(__name__)
@@ -66,7 +67,7 @@ class GoogleTTS:
         if not audio:
             raise TTSError("Google TTS returned no audio")
         if audio[:4] == b"RIFF" and audio[8:12] == b"WAVE":
-            return audio
+            return normalize_tts_wav(audio)
         # Defensive fallback: LINEAR16 is documented as PCM, but the service
         # has returned a WAV header in practice.  Wrap raw PCM rather than
         # sending an unplayable stream to the Pi.
@@ -76,4 +77,4 @@ class GoogleTTS:
             handle.setsampwidth(2)
             handle.setframerate(self.sample_rate)
             handle.writeframes(audio)
-        return buffer.getvalue()
+        return normalize_tts_wav(buffer.getvalue())

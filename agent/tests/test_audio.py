@@ -3,7 +3,7 @@ import wave
 
 import numpy as np
 
-from app.audio import normalize_peak_wav
+from app.audio import normalize_peak_wav, normalize_tts_wav
 
 
 def _wav(amplitude: int, seconds: float = 0.1) -> bytes:
@@ -39,3 +39,9 @@ def test_attenuates_loud_signal_toward_target():
 def test_silence_is_left_unchanged():
     silence = _wav(0)
     assert normalize_peak_wav(silence) == silence
+
+
+def test_tts_normalization_lifts_quiet_provider_take():
+    # Google Chirp3-HD returned this peak level for the cached Dutch "Ja.".
+    normalized = normalize_tts_wav(_wav(169))
+    assert _peak(normalized) > 10_000

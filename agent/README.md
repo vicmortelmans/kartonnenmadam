@@ -96,7 +96,10 @@ curl -sS -D /tmp/as.headers \
 The general assistant uses the Cline SDK sidecar (`madam-cline`) for free-form
 turns; the Python service keeps STT/TTS, direct time/date/help/repeat and the
 deterministic game. Cline skills live in `agent/cline/config/skills/` and the
-Cline session is persisted under `agent/cline/config/data/`.
+same directory is mounted at `/workspace/skills`, so Cline's native
+`read_files` and `editor` tools edit them just like other
+workspace files. Cline session state is persisted under
+`agent/cline/config/data/`.
 
 The first version supports persistent sessions, deterministic time/date/help/
 repeat tools, Cline web tools through the local SearXNG bridge, and native Cline
@@ -164,14 +167,19 @@ If the provider fails, `/v1/agent` falls back to the deterministic text parser.
 
 Input must be 16-bit PCM WAV, mono/stereo, 8–48 kHz, 0.2–30 s.  Production
 STT is Google Cloud STT `nl-BE` (short words are padded to 1.6 s); set
-`STT_PROVIDER=groq` for Whisper `whisper-large-v3`.  TTS uses Google
+`STT_PROVIDER=groq` for Whisper `whisper-large-v3`.  Google production STT
+uses `GOOGLE_STT_MODEL=command_and_search` (the previous default model was less
+confident on short commands).  TTS uses Google
 Chirp3-HD `nl-BE` (`nl-BE-Chirp3-HD-Achernar`, 24 kHz `LINEAR16`).  WAVs are
 cached by text+voice hash under `MADAM_TTS_CACHE_DIR` and recorded in the
-`tts_cache` table.
+`tts_cache` table. TTS output is peak-normalized; near-silent cache entries are
+resynthesized, because Chirp3 occasionally returns a very quiet take for short
+replies such as “Ja.”.
 
 Environment (see `.env.example`): `LLM_BASE_URL`, `LLM_MODEL`,
 `LLM_API_KEY`/`LLM_API_KEY_FILE`/`GROQ_API_KEY`, `STT_PROVIDER`,
-`STT_MODEL`, `STT_LANGUAGE`, `STT_PROMPT`, `GOOGLE_APPLICATION_CREDENTIALS`,
+`STT_MODEL`, `GOOGLE_STT_MODEL`, `STT_LANGUAGE`, `STT_PROMPT`,
+`GOOGLE_APPLICATION_CREDENTIALS`,
 `TTS_VOICE`, `TTS_LANGUAGE`, `TTS_SAMPLE_RATE`, `MADAM_TTS_CACHE_DIR`.  The
 OpenRouter key is mounted read-only at `/run/secrets/openrouter.key`; the
 Google service-account JSON is mounted at `/secrets/cloud_speech.json`.  Neither

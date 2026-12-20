@@ -24,6 +24,7 @@ class Settings:
     llm_model_quality: str
     stt_model: str
     tts_provider: str
+    google_stt_model: str = "command_and_search"
 
     llm_api_key: str = ""
     llm_timeout: float = 20.0
@@ -107,6 +108,10 @@ class Settings:
             stt_model=os.environ.get(
                 "STT_MODEL", "whisper-large-v3-turbo"
             ),
+            google_stt_model=os.environ.get(
+                "GOOGLE_STT_MODEL", "command_and_search"
+            ).strip()
+            or "command_and_search",
             tts_provider=os.environ.get("TTS_PROVIDER", "google"),
             llm_api_key=llm_api_key,
             llm_timeout=float(os.environ.get("LLM_TIMEOUT", "20")),

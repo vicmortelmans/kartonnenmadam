@@ -1,5 +1,11 @@
 # Skills workspace
 
+> **Current Cline backend:** with `ASSISTANT_BACKEND=cline`, skills live in
+> `agent/cline/config/skills/<slug>/SKILL.md` and are edited through Cline's
+> native `read_files` and `editor` tools. The same directory is
+> mounted at `/workspace/skills`. This document describes the legacy Python
+> `/workspace/skills` workspace retained for rollback.
+
 The voice agent can create bounded, declarative skills in a dedicated Docker
 volume. This is **not** unrestricted host filesystem access and does not execute
 Python code.

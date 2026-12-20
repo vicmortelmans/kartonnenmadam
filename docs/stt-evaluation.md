@@ -242,7 +242,22 @@ Implications:
 * Do not use synthetic TTS prompts for human lexical evaluation; use a visual
   list plus the physical button.
 
-## Model bake-off on the real human matrix (2026-12-07)
+## Production model setting (2026-12-20)
+
+Google `command_and_search` is now sent explicitly as the v1 model. On a replay
+of the 18 human baseline-button clips this kept the previous 17/18 exact result,
+with more confident short commands (`pas` reached confidence 0.956 instead of
+0.599 under the default model). Re-tests of stronger channel selection, silence
+trimming, 80 Hz high-pass filtering, `nl-NL`, and stronger phrase boosts did not
+improve the result. The remaining repeated failure is `uil` -> “oh”; no model or
+audio-preprocessing variant tested fixed it. That needs a carrier phrase
+(“ik zeg uil”), a confirmation/retry, or different acoustics rather than another
+model switch.
+
+The model can be overridden with `GOOGLE_STT_MODEL`; use `default` to omit the
+model parameter.
+
+## The model bake-off on the real human matrix (2026-12-07)
 
 The same baseline/60 cm/muffle/noise captures were sent to three providers. All
 used the production peak normalization. Google V2 has no `nl-BE` support for

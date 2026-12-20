@@ -33,6 +33,10 @@ class GoogleSTT:
         self._client = speech.SpeechClient()
         self.language = settings.stt_language or "nl-BE"
         self.prompt = settings.stt_prompt
+        configured_model = (settings.google_stt_model or "").strip()
+        self.model = (
+            "" if configured_model.lower() in {"", "default"} else configured_model
+        )
         self.min_seconds = 1.6
 
     def _prepare(self, audio: bytes) -> tuple[bytes, int]:
@@ -68,6 +72,7 @@ class GoogleSTT:
             encoding=self._speech.RecognitionConfig.AudioEncoding.LINEAR16,
             sample_rate_hertz=rate,
             language_code=(language or self.language or "nl-BE"),
+            **({"model": self.model} if self.model else {}),
         )
         phrases = [
             part.strip()
