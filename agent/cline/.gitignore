@@ -5,3 +5,4 @@ workspace/
 node_modules/
 dist/
 *.log
+config/skills/audit.jsonl

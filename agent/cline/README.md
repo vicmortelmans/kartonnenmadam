@@ -73,5 +73,9 @@ container as `http://madam-cline:8790`.
 - Skills use Cline's `SKILL.md` format. YAML frontmatter is parsed strictly by
   the SDK; quote descriptions containing `:` or the skill is silently omitted
   from the catalog.
-- The sidecar uses Cline's native skill catalog/tool; there is no separate
-  custom list-skills tool.
+- Skill management tools: `list_skills`, `update_skill`, `create_skill`. They
+  write only under `/config/skills`, validate the slug, quote YAML values, and
+  append to `skills/audit.jsonl`. The agent can therefore save corrected rules
+  into an existing skill after an explicit request.
+- The native `skills` tool remains responsible for invoking/loading a skill;
+  `update_skill`/`create_skill` only change the host-mounted files.

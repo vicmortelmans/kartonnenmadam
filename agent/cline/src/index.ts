@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClineCore, createTool } from "@cline/sdk";
 import { z } from "zod";
@@ -23,8 +23,12 @@ const SYSTEM_PROMPT = `Je bent Kartonnen Madam, een Nederlandse stemassistent.
 Antwoord in één of twee korte, gesproken zinnen. Gebruik geen markdown,
 tabellen of lange URL's. Verzin geen feiten. Je hebt webtoegang via de
 beschikbare hulpmiddelen. Gebruik een vaardigheid als de beschrijving bij de
-vraag past. Als je informatie mist, stel dan één korte verduidelijkende vraag
-met de ask_question-tool en wacht op het antwoord.`;
+vraag past. Als de gebruiker vraagt om een vaardigheid op te slaan of bij te
+werken, gebruik je eerst list_skills om de juiste slug te vinden en daarna
+update_skill (of create_skill voor een nieuwe vaardigheid). Schrijf de volledige,
+bijgewerkte instructies in de skill; alleen een samenvatting is niet genoeg.
+Als je informatie mist, stel dan één korte verduidelijkende vraag met de
+ask_question-tool en wacht op het antwoord.`;
 
 function readApiKey(): string {
   const envKey = process.env.CLINE_API_KEY?.trim();
@@ -258,7 +262,163 @@ async function bridge(path: string, payload: unknown): Promise<any> {
   return JSON.parse(text);
 }
 
+interface SkillFile {
+  slug: string;
+  name: string;
+  description: string;
+  instructions: string;
+}
+
+function skillSlug(value: string): string {
+  const slug = String(value || "").trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug)) {
+    throw new Error("ongeldige skill slug");
+  }
+  return slug;
+}
+
+function skillPath(slug: string): string {
+  return join(CLINE_DIR, "skills", skillSlug(slug), "SKILL.md");
+}
+
+function parseSkillFile(slug: string): SkillFile {
+  const path = skillPath(slug);
+  if (!existsSync(path)) throw new Error(`skill niet gevonden: ${slug}`);
+  const text = readFileSync(path, "utf8");
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text);
+  if (!match) throw new Error(`ongeldige skill frontmatter: ${slug}`);
+  const data = match[1] || "";
+  const name = /^name:\s*(.+)$/m.exec(data)?.[1]?.trim() || slug;
+  let description = /^description:\s*(.+)$/m.exec(data)?.[1]?.trim() || "";
+  if (description.startsWith('"') && description.endsWith('"')) {
+    try {
+      description = JSON.parse(description);
+    } catch {
+      description = description.slice(1, -1);
+    }
+  }
+  return {
+    slug: skillSlug(slug),
+    name,
+    description,
+    instructions: (match[2] || "").trim(),
+  };
+}
+
+function listSkillFiles(): SkillFile[] {
+  const root = join(CLINE_DIR, "skills");
+  if (!existsSync(root)) return [];
+  const result: SkillFile[] = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    try {
+      result.push(parseSkillFile(entry.name));
+    } catch {
+      // A malformed skill is omitted from the model catalog as well.
+    }
+  }
+  return result.sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
+function writeSkillFile(
+  slugValue: string,
+  description: string,
+  instructions: string,
+  action: "create" | "update",
+): SkillFile {
+  const slug = skillSlug(slugValue);
+  const path = skillPath(slug);
+  if (action === "create" && existsSync(path)) {
+    throw new Error(`skill bestaat al: ${slug}`);
+  }
+  if (action === "update" && !existsSync(path)) {
+    throw new Error(`skill niet gevonden: ${slug}`);
+  }
+  mkdirSync(join(CLINE_DIR, "skills", slug), { recursive: true });
+  const cleanInstructions = String(instructions || "").trim();
+  if (!cleanInstructions) throw new Error("skill-instructies zijn verplicht");
+  const cleanDescription = String(description || "").replace(/\s+/g, " ").trim();
+  const content =
+    `---\nname: ${JSON.stringify(slug)}\n` +
+    `description: ${JSON.stringify(cleanDescription)}\n---\n\n` +
+    `${cleanInstructions}\n`;
+  writeFileSync(path, content, "utf8");
+  appendFileSync(
+    join(CLINE_DIR, "skills", "audit.jsonl"),
+    `${JSON.stringify({
+      at: new Date().toISOString(),
+      action,
+      slug,
+    })}\n`,
+    "utf8",
+  );
+  return parseSkillFile(slug);
+}
+
+const listSkillsTool = createTool({
+  name: "list_skills",
+  description:
+    "Toon de opgeslagen vaardigheden (skills) met slug en beschrijving. " +
+    "Gebruik dit als de gebruiker vraagt welke vaardigheden je hebt of welke " +
+    "skill bijgewerkt moet worden.",
+  inputSchema: z.object({}),
+  async execute() {
+    return JSON.stringify({
+      skills: listSkillFiles().map(({ slug, name, description }) => ({
+        slug,
+        name,
+        description,
+      })),
+    });
+  },
+});
+
+const updateSkillTool = createTool({
+  name: "update_skill",
+  description:
+    "Werk een bestaande vaardigheid bij in /config/skills. Gebruik dit alleen " +
+    "na een expliciet verzoek. Geef de volledige nieuwe instructies, niet alleen " +
+    "een samenvatting.",
+  inputSchema: z.object({
+    slug: z.string(),
+    description: z.string().optional(),
+    instructions: z.string(),
+  }),
+  async execute(input: { slug: string; description?: string; instructions: string }) {
+    const current = parseSkillFile(input.slug);
+    const record = writeSkillFile(
+      current.slug,
+      input.description ?? current.description,
+      input.instructions,
+      "update",
+    );
+    return JSON.stringify(record);
+  },
+});
+
+const createSkillTool = createTool({
+  name: "create_skill",
+  description:
+    "Maak een nieuwe vaardigheid in /config/skills. Gebruik dit alleen na een " +
+    "expliciet verzoek. Geef volledige instructies.",
+  inputSchema: z.object({
+    slug: z.string(),
+    description: z.string(),
+    instructions: z.string(),
+  }),
+  async execute(input: { slug: string; description: string; instructions: string }) {
+    const record = writeSkillFile(
+      input.slug,
+      input.description,
+      input.instructions,
+      "create",
+    );
+    return JSON.stringify(record);
+  },
+});
+
 const webSearchTool = createTool({
+
   name: "web_search",
   description:
     "Zoek actuele of feitelijke informatie op het web. Gebruik dit voor " +
@@ -426,7 +586,13 @@ async function runSession(
           enableWebFetch: false,
           enableApplyPatch: false,
           enableEditor: false,
-          extraTools: [webSearchTool, fetchPageTool],
+          extraTools: [
+            listSkillsTool,
+            updateSkillTool,
+            createSkillTool,
+            webSearchTool,
+            fetchPageTool,
+          ],
           maxIterations: 8,
         },
         toolPolicies: toolPolicies(),

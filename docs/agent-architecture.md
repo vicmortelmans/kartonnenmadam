@@ -138,8 +138,10 @@ agent -> http://cline-agent:8790 -> Node 22 / ClineCore
   `description: " ... Gebruik bij: ..."`), otherwise the skill is silently
   omitted from the model catalog. The VS Code UI may show a skill that the
   strict SDK loader rejects.
-* The sidecar relies on Cline's native `skills` tool/catalog; it does not add a
-  separate bespoke list tool.
+* `skills`/`list_skills` expose the native catalog. `update_skill` and
+  `create_skill` write corrected `SKILL.md` content under `/config/skills`
+  after an explicit user request; they validate slugs, quote YAML values and
+  append to `skills/audit.jsonl`.
 * Coding tools are disabled by policy. `skills`, `ask_question`, `web_search`
   and `fetch_page` are enabled.
 * `web_search`/`fetch_page` call the Python internal tool bridge, preserving
