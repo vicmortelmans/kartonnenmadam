@@ -35,6 +35,11 @@ from app.models import (
     AssistantResponse,
     AssistantSteerRequest,
     AssistantSteerResponse,
+    AssistantSessionCreateRequest,
+    AssistantSessionEndRequest,
+    AssistantSessionInfo,
+    AssistantSessionListResponse,
+    AssistantSessionReadResponse,
     CreateGameRequest,
     GameResponse,
     HealthResponse,
@@ -282,6 +287,137 @@ def create_app(
         return {"title": page.title, "url": page.url, "text": page.text}
 
 
+    def _session_info(data: dict[str, Any]) -> AssistantSessionInfo:
+        return AssistantSessionInfo(
+            id=str(data["id"]),
+            created_at=str(data["created_at"]),
+            updated_at=str(data["updated_at"]),
+            ended_at=data.get("ended_at"),
+            status=str(data["status"]),
+            title=data.get("title"),
+            summary=data.get("summary"),
+            message_count=int(data.get("message_count", 0)),
+        )
+
+    @app.post(
+        "/v1/assistant/sessions",
+        response_model=AssistantSessionInfo,
+        dependencies=auth,
+    )
+    def create_assistant_session(
+        request: AssistantSessionCreateRequest | None = None,
+    ) -> AssistantSessionInfo:
+        return _session_info(
+            assistant.create_session(
+                request.player_id if request is not None else None
+            )
+        )
+
+    @app.get(
+        "/v1/assistant/sessions",
+        response_model=AssistantSessionListResponse,
+        dependencies=auth,
+    )
+    def list_assistant_sessions(
+        limit: int = 20,
+        status: str | None = None,
+        q: str | None = None,
+    ) -> AssistantSessionListResponse:
+        rows = assistant.list_sessions(
+            limit=limit, status=status, query=q
+        )
+        return AssistantSessionListResponse(
+            sessions=[_session_info(row) for row in rows]
+        )
+
+    @app.get(
+        "/v1/assistant/sessions/{session_id}",
+        response_model=AssistantSessionReadResponse,
+        dependencies=auth,
+    )
+    def read_assistant_session(
+        session_id: str,
+        limit: int = 200,
+    ) -> AssistantSessionReadResponse:
+        info = assistant.session_info(session_id)
+        if info is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        messages = assistant.session_messages(session_id, limit=limit)
+        return AssistantSessionReadResponse(
+            session=_session_info(info),
+            messages=messages,
+        )
+
+    @app.post(
+        "/v1/assistant/sessions/{session_id}/end",
+        response_model=AssistantSessionInfo,
+        dependencies=auth,
+    )
+    def end_assistant_session(
+        session_id: str,
+        request: AssistantSessionEndRequest | None = None,
+    ) -> AssistantSessionInfo:
+        info = assistant.end_session(
+            session_id,
+            reason=request.reason if request is not None else None,
+        )
+        if info is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        return _session_info(info)
+
+    @app.get(
+        "/internal/sessions",
+        response_model=AssistantSessionListResponse,
+        dependencies=internal_auth,
+    )
+    def internal_list_sessions(
+        limit: int = 20,
+        status: str | None = None,
+        q: str | None = None,
+    ) -> AssistantSessionListResponse:
+        rows = assistant.list_sessions(limit=limit, status=status, query=q)
+        return AssistantSessionListResponse(
+            sessions=[_session_info(row) for row in rows]
+        )
+
+    @app.get(
+        "/internal/sessions/{session_id}",
+        response_model=AssistantSessionReadResponse,
+        dependencies=internal_auth,
+    )
+    def internal_read_session(
+        session_id: str,
+        limit: int = 200,
+    ) -> AssistantSessionReadResponse:
+        info = assistant.session_info(session_id)
+        if info is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        return AssistantSessionReadResponse(
+            session=_session_info(info),
+            messages=assistant.session_messages(session_id, limit=limit),
+        )
+
+    @app.post(
+        "/internal/sessions/{session_id}/end",
+        response_model=AssistantSessionInfo,
+        dependencies=internal_auth,
+    )
+    def internal_end_session(
+        session_id: str,
+        request: AssistantSessionEndRequest | None = None,
+    ) -> AssistantSessionInfo:
+        # The MCP tool marks the session; the in-flight Cline reply is closed
+        # by AssistantService after the final response has been produced.
+        info = assistant.end_session(
+            session_id,
+            reason=request.reason if request is not None else None,
+            close_runtime=False,
+        )
+        if info is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        return _session_info(info)
+
+
     @app.get("/")
     def root() -> dict[str, Any]:
         return {
@@ -385,6 +521,7 @@ def create_app(
         return AssistantSteerResponse(
             session_id=request.session_id,
             transcript=heard,
+            session_ended=assistant.is_session_ended(request.session_id),
         )
 
     @app.post("/v1/assistant/steer/turn", dependencies=auth)
@@ -413,7 +550,11 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        return AssistantSteerResponse(session_id=session_id, transcript=heard)
+        return AssistantSteerResponse(
+            session_id=session_id,
+            transcript=heard,
+            session_ended=assistant.is_session_ended(session_id),
+        )
 
     @app.post("/v1/assistant/turn", dependencies=auth)
     def assistant_turn(
@@ -443,6 +584,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         headers = {
             "X-Madam-Session-Id": result.session_id,
+            "X-Madam-Session-Ended": "true" if result.session_ended else "false",
             "X-Madam-Transcript": quote(result.transcript, safe=""),
             "X-Madam-Reply": quote(result.reply, safe=""),
             "X-Madam-TTS-Cache": "hit" if result.tts_cached else "miss",

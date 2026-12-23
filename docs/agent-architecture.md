@@ -1,15 +1,17 @@
 # Agent architecture (M0–M6)
 
-Status 2026-12-03: **M0–M6 implemented** in `agent/` and on the Pi.  The agent
+Status 2026-12-22: **M0–M6 implemented** in `agent/` and on the Pi.  A separate
+isolated LiveKit stack under `livekit/` is a parallel experiment and does not
+replace this FastAPI/Cline path; see `livekit/README.md`.  The agent
 runs on the LAN host `vicstp` at `http://192.168.68.131:8787`; the Pi has a
-push-to-talk client.  Groq interprets free-form text via validated tools; the
-deterministic engine owns legality and scores.  M3 adds Google Cloud STT with a Groq fallback,
-Google Chirp3-HD Dutch TTS, a disk-backed TTS cache and `POST /v1/turn` (WAV
-in → WAV out).  M4 adds local WeSpeaker speaker enrollment/identification with
-explicit consent and deletion.  M5 adds the Pi push-to-talk client.  M6 covers
-LAN hardening: rotated token, LAN-only port binding, backup schedule, and
-host-hardening scripts (UFW/sleep need host sudo; static DHCP reservations
-need the router).
+tap-to-start continuous conversation client.  Groq interprets free-form text via
+validated tools; the deterministic engine owns legacy game legality and scores.
+M3 adds Google Cloud STT with a Groq fallback, Google Chirp3-HD Dutch TTS, a
+disk-backed TTS cache and `POST /v1/turn` (WAV in → WAV out).  M4 adds local
+WeSpeaker speaker enrollment/identification with explicit consent and deletion.
+M5 adds the Pi conversation client.  M6 covers LAN hardening: rotated token,
+LAN-only port binding, backup schedule, and host-hardening scripts (UFW/sleep
+need host sudo; static DHCP reservations need the router).
 
 ## Hosts
 
@@ -91,16 +93,27 @@ curl -sS -D /tmp/madam.headers \
 Separate general-assistant mode alongside the deterministic game:
 
 * `POST /v1/assistant` takes `{text, session_id?, player_id?}`.
+* `POST /v1/assistant/sessions` creates a server-owned session;
+  `GET /v1/assistant/sessions` lists recent sessions and
+  `GET /v1/assistant/sessions/{id}` returns transcript plus timestamps.
+  `POST /v1/assistant/sessions/{id}/end` archives and closes a session.
 * `POST /v1/assistant/turn` takes a WAV and returns a WAV, with
-  `X-Madam-Session-Id`, `X-Madam-Transcript`, `X-Madam-Reply`, and TTS cache
-  headers.
+  `X-Madam-Session-Id`, `X-Madam-Session-Ended`, `X-Madam-Transcript`,
+  `X-Madam-Reply`, and TTS cache headers.
 * `POST /v1/assistant/steer` takes `{text, session_id}` and forwards text to the
   active Cline run as a `delivery: "steer"` message.
 * `POST /v1/assistant/steer/turn` takes a WAV plus `session_id`, transcribes it,
-  and forwards the text as steering input. It returns JSON with the transcript
-  and `accepted: true`; it does not synthesize a reply.
+  and forwards the text as steering input. It returns JSON with the transcript,
+  `accepted: true` and `session_ended`.
 * Sessions and messages are persisted in SQLite (`assistant_sessions`,
-  `assistant_messages`); raw audio is not stored.
+  `assistant_messages`); raw audio is not stored. `assistant_sessions` carries
+  status (`active|ended|abandoned`), title, summary, ended/updated timestamps.
+  Ending stops Cline but never deletes the transcript.
+* The Cline session manager MCP server provides `session_list`, `session_read`
+  and `session_end`; it calls the token-protected `/internal/sessions` API
+  rather than SQLite directly. The active session ID is injected into Cline's
+  system prompt, so the agent can end naturally and can read earlier dated
+  conversations.
 * Deterministic first tools: time, date, help, repeat, stop.
 * Read-only web tools: local SearXNG `web_search` and bounded public-page
   `fetch_page`; sources are returned in text responses. Web content is treated
@@ -120,7 +133,9 @@ Separate general-assistant mode alongside the deterministic game:
 * General free-form questions use a short Dutch prompt with the configured
   OpenAI-compatible provider. No side-effecting tools or game-state bypasses are
   allowed yet.
-* The Pi client uses `--mode assistant` or `MADAM_MODE=assistant`.
+* The Pi conversation client starts a continuous session with a short press,
+  uses local VAD/endpointing, and sends detected utterances to the assistant.
+  Games are normal agent requests; the separate client game mode is retired.
 
 ### Cline assistant backend
 
@@ -146,11 +161,16 @@ agent -> http://cline-agent:8790 -> Node 22 / ClineCore
   the VS Code agent. The host skills directory is bind-mounted at
   `/workspace/skills` as well as `/config/skills`, so the agent edits
   `skills/<slug>/SKILL.md` with normal workspace-relative paths.
-* There is no separate skill-editing MCP server. `run_commands`,
-  `fetch_web_content` and `search_codebase` remain disabled; `skills`,
-  `ask_question`, `read_files`, `editor`, `web_search` and
+* There is no separate skill-editing MCP server. The only sidecar MCP server is
+  `session-manager`, used for list/read/end of voice-session history.
+  `run_commands`, `fetch_web_content` and `search_codebase` remain disabled;
+  `skills`, `ask_question`, `read_files`, `editor`, `web_search` and
   `fetch_page` are enabled. Cline exposes one of `editor` or `apply_patch`
   depending on which variant is enabled; this sidecar selects `editor`.
+* The sidecar includes the current Brussels date/time and active Python session
+  ID in each new Cline system prompt. `POST /v1/session/close` calls
+  `cline.stop`; the Python service calls it after an ended session's final reply,
+  so a new microphone press starts with a fresh Cline context.
 * Cline's native editor accepts absolute paths by design, while the sidecar has
   no interactive VS Code approval layer. The system prompt restricts the agent
   to relative paths inside `/workspace`. If hard enforcement is required later,
@@ -328,16 +348,22 @@ At hobby scale the cloud bill is cents; hosting dominates.
   and deletion: **done** (2026-12-03). Live model: 256-D embeddings, threshold
   0.80; same synthetic voice 1.00, different 0.699. Live HTTP enroll/identify/
   delete confirmed.
-* **M5** — Pi client for the ReSpeaker V2: **deployed and physically tested**
-  (`tools/madam_client.py`).  Arcade button GPIO27, LED GPIO22 (never GPIO26 /
-  HAT `AUD_RST`), saved game, `/v1/turn`, WAV playback, text/file test modes,
-  optional M4 speaker ID.  Local command grammar remains a later refinement.
+* **M5** — Pi conversation client for the ReSpeaker V2: **deployed** and
+  compile/text-tested (`tools/madam_client.py`). Short press creates a new
+  server session; local WebRTC/energy VAD/endpointing, Cline steering while a
+  request runs, half-duplex TTS, agent-driven session end with a structured
+  server signal, local goodbye only as fallback, arcade button GPIO27, LED
+  GPIO22 (never GPIO26 / HAT `AUD_RST`), text/file test modes. The separate
+  game client mode is retired; games are agent requests. A live button/speaker
+  session test is still needed.
 * **M6** — LAN production: token rotated, port bound to `192.168.68.131`,
   Pi env file mode 600, daily SQLite backup cron, host-hardening script:
   **mostly done** (2026-12-03).  Host UFW/sleep changes still need sudo; static
   DHCP reservations still need the router.
-* **Assistant mode** — persistent sessions, `/v1/assistant`,
-  `/v1/assistant/turn`, deterministic time/date/help/repeat and short Groq
-  chats; Pi `--mode assistant`: **done** (2026-12-17). Side-effecting tools,
-  streaming, and wake-word/VAD are later milestones.
+* **Assistant mode** — persistent server-owned sessions,
+  `/v1/assistant`, `/v1/assistant/turn`, session list/read/end API, Cline
+  session MCP server, deterministic time/date/help/repeat and short Groq
+  chats; Pi tap-to-start conversation session with agent-driven end:
+  **done** (2026-12-21). Side-effecting tools, streaming, full-duplex and
+  semantic turn detection are later milestones.
 * **M7** — VPS migration (TLS, data copy, DNS).

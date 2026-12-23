@@ -1,0 +1,14 @@
+name: madam-livekit
+
+services:
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: madam-livekit
+    restart: unless-stopped
+    # Host networking is the recommended LiveKit deployment mode: it exposes
+    # both the signalling port and the RTC UDP range without NAT surprises.
+    network_mode: host
+    command:
+      - --dev
+      - --bind
+      - 0.0.0.0

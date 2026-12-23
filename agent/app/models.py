@@ -58,6 +58,7 @@ class AssistantResponse(BaseModel):
     status: str = "ok"
     question: str | None = None
     request_id: str | None = None
+    session_ended: bool = False
 
 
 class AssistantSteerRequest(StrictModel):
@@ -69,6 +70,41 @@ class AssistantSteerResponse(BaseModel):
     session_id: str
     transcript: str
     accepted: bool = True
+    session_ended: bool = False
+
+
+class AssistantSessionCreateRequest(StrictModel):
+    player_id: str | None = Field(default=None, max_length=60)
+
+
+class AssistantSessionInfo(BaseModel):
+    id: str
+    created_at: str
+    updated_at: str
+    ended_at: str | None = None
+    status: str
+    title: str | None = None
+    summary: str | None = None
+    message_count: int = 0
+
+
+class AssistantSessionListResponse(BaseModel):
+    sessions: list[AssistantSessionInfo] = Field(default_factory=list)
+
+
+class AssistantSessionMessage(BaseModel):
+    role: str
+    text: str
+    created_at: str
+
+
+class AssistantSessionReadResponse(BaseModel):
+    session: AssistantSessionInfo
+    messages: list[AssistantSessionMessage] = Field(default_factory=list)
+
+
+class AssistantSessionEndRequest(StrictModel):
+    reason: str | None = Field(default=None, max_length=300)
 
 
 class AgentResponse(BaseModel):

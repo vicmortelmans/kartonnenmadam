@@ -1,0 +1,8 @@
+livekit==1.2.1
+livekit-api==2.0.1
+livekit-agents[mcp]==1.9.6
+livekit-plugins-google==1.9.6
+livekit-plugins-openai==1.9.6
+livekit-plugins-silero==1.9.6
+python-dotenv>=1,<2
+PyYAML>=6,<7

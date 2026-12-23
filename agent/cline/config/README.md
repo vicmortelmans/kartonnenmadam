@@ -4,7 +4,7 @@ This directory is the host-mounted Cline configuration root (`CLINE_DIR=/config`
 
 ```text
 config/
-  data/settings/cline_mcp_settings.json   # MCP servers (empty by default)
+  data/settings/cline_mcp_settings.json   # MCP servers (copy the example)
   data/db/                                # Cline sessions DB
   data/sessions/                          # Cline session artifacts
   skills/<slug>/SKILL.md                  # host-editable skills
@@ -12,6 +12,13 @@ config/
   hooks/
   plugins/
 ```
+
+Copy `mcp-settings.example.json` to
+`data/settings/cline_mcp_settings.json` to enable the session manager. It
+provides `session-manager__session_list`, `session-manager__session_read` and
+`session-manager__session_end`; the server talks to the agent's internal
+`/internal/sessions` API. The MCP child inherits `MADAM_INTERNAL_TOKEN` from the
+Cline container, so no token belongs in this JSON file.
 
 Edit these files on the host; no image rebuild is needed. `data/` is runtime
 state and is ignored by git. Skills and MCP settings are intentionally visible

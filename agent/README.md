@@ -1,9 +1,11 @@
 # Kartonnen Madam agent — M0–M6
 
-Agent service with a deterministic **last-letter word game**, a Groq
+Agent service with a legacy deterministic **last-letter word game**, a Groq
 natural-language front end, a voice turn endpoint (Google Cloud STT `nl-BE`
 by default, with a Groq Whisper fallback; Google Chirp3-HD TTS), and local
-speaker enrollment/identification.
+speaker enrollment/identification. The Pi conversation client now sends games
+through the general agent; the deterministic game endpoints remain available
+for compatibility.
 
 ## What is here
 
@@ -101,21 +103,32 @@ same directory is mounted at `/workspace/skills`, so Cline's native
 workspace files. Cline session state is persisted under
 `agent/cline/config/data/`.
 
+Each microphone session is server-owned and archived. The Python API exposes
+`POST /v1/assistant/sessions`, `GET /v1/assistant/sessions`,
+`GET /v1/assistant/sessions/{id}` and
+`POST /v1/assistant/sessions/{id}/end`. The Cline `session-manager` MCP server
+(`session_list`, `session_read`, `session_end`) uses the token-protected
+`/internal/sessions` variant. `session_end` marks the DB record; after the
+final reply the Python service calls the sidecar's `/v1/session/close`, which
+stops the Cline runtime without deleting the transcript.
+
 The first version supports persistent sessions, deterministic time/date/help/
 repeat tools, Cline web tools through the local SearXNG bridge, and native Cline
-skills. The Pi client selects it with `--mode assistant` (or
-`MADAM_MODE=assistant`):
+skills. The Pi client uses the assistant conversation session:
 
 ```bash
-/home/vic/km/madam_client.py --mode assistant --text "Hoe laat is het?"
-/home/vic/km/madam_client.py --mode assistant           # button loop
+/home/vic/km/madam_client.py --text "Hoe laat is het?"
+/home/vic/km/madam_client.py                    # short press starts session
 ```
 
-While a Cline request is running, holding the arcade button records a short
-steering clip. Releasing it sends the clip to `/v1/assistant/steer/turn`, which
-forwards the recognized text to the active Cline session via the sidecar
-`/v1/steer` endpoint. The original request continues and its final answer is
-played normally.
+The client captures continuously during a session and sends complete
+utterances to the assistant. While a Cline request is running, the next
+utterance is sent to `/v1/assistant/steer/turn`, which forwards the recognized
+text to the active Cline session via `/v1/steer`. The original request continues
+and its final answer is played normally. A short press while the agent is not
+speaking does nothing. Each short press creates a new server session; the agent
+ends it when the user asks to stop, and the server returns a structured
+session-ended signal. The local goodbye list remains only as a fallback.
 
 ## Word game rules
 
@@ -226,15 +239,19 @@ curl -sS -X DELETE -H "Authorization: Bearer $TOKEN" \
 * Without the model the speaker endpoints return 503; text/voice turns continue
   to work.
 
-## M5: Pi push-to-talk client
+## M5: Pi conversation client
 
 `tools/madam_client.py` is deployed on the Pi at
-`/home/vic/km/madam_client.py`.  It holds `arecord` while the arcade button on
-**GPIO27** is pressed, lights the LED on **GPIO22** while recording/playing,
-calls `/v1/turn`, prints the transcript/reply, and plays the returned WAV.
-Do not use GPIO26 (HAT AUD_RST) or GPIO17 (HAT button) for the LED.  It
-remembers the game under `~/.local/state/madam/game.json`; use `--new-game`,
-`--file`, `--record-seconds`, `--text`, or `--identify` for setup/testing.
+`/home/vic/km/madam_client.py`. A short press creates a new server-owned
+conversation session; a local WebRTC/energy VAD/endpointer sends complete
+utterances to the assistant. The LED on **GPIO22** stays on while listening,
+and playback pauses microphone capture. Ask naturally to stop; the agent calls
+`session-manager__session_end`, the server archives the transcript and the
+final turn returns `X-Madam-Session-Ended: true`. The local goodbye phrase list
+is only a fallback. A short press while the agent is not speaking is ignored; a
+press during playback interrupts the reply. Use `--file`, `--record-seconds`,
+or `--text` for setup/testing.
+Do not use GPIO26 (HAT AUD_RST) or GPIO17 (HAT button) for the LED.
 
 ## Next milestones
 

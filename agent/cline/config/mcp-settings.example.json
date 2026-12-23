@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "session-manager": {
+      "transport": {
+        "type": "stdio",
+        "command": "node",
+        "args": ["/app/dist/session-mcp.js"],
+        "env": {
+          "MADAM_INTERNAL_URL": "http://agent:8787"
+        }
+      }
+    }
+  }
+}

@@ -1,31 +1,48 @@
 #!/usr/bin/env python3
-"""Kartonnen Madam push-to-talk client (runs ON the Raspberry Pi).
+"""Kartonnen Madam tap-to-talk conversation client (runs ON the Raspberry Pi).
 
-The HAT button (GPIO17) is held while speaking; on release the WAV is sent to
-the agent's ``/v1/turn`` endpoint and the returned Dutch WAV is played through
-the HAT JST speaker.  The game id is remembered in
-``~/.local/state/madam/game.json`` (override with ``MADAM_STATE_DIR``).
+A short press starts one server-owned conversation session.  The client captures
+continuously, uses WebRTC/energy VAD to find complete utterances, and sends each
+utterance to the general assistant.  TTS playback pauses capture to avoid
+hearing the HAT speaker.  The agent decides when the user wants to end the
+conversation and calls its session tool; the server then sends a structured
+session-ended signal back with the final turn.  A local goodbye phrase remains
+as a safety fallback.
 
-In assistant mode, the client keeps the button monitor alive while a Cline
-request is pending. Holding the button during that time records a steering clip
-and sends it to ``/v1/assistant/steer/turn``; the original request continues.
+While Cline is still running, new speech is sent through the existing
+``/v1/assistant/steer/turn`` path instead of starting a competing turn.  The
+arcade LED stays on while the session is listening.  Pressing the button while
+the agent is not speaking deliberately does nothing; this prevents accidental
+session cancellation.  Pressing it during playback interrupts playback.
+
+Game mode has been retired: games are now normal assistant requests handled by
+the agent.
 
 Examples
 --------
   export MADAM_BASE_URL=http://192.168.68.131:8787
   export MADAM_DEVICE_TOKEN=...
-  ./madam_client.py --new-game --players Vic
-  ./madam_client.py                     # game button loop
-  ./madam_client.py --mode assistant    # general assistant button loop
-  ./madam_client.py --mode assistant --text "help"
-  ./madam_client.py --file /tmp/status.wav   # no button, test upload/playback
-  ./madam_client.py --text status        # text-only agent call
+  ./madam_client.py                     # tap-to-start conversation session
+  ./madam_client.py --new-session       # force a new server session
+  ./madam_client.py --text "help"       # text-only agent call
+  ./madam_client.py --file /tmp/status.wav   # one WAV turn, no button
 """
 from __future__ import annotations
 
 import argparse
+try:
+    import audioop
+except ImportError:  # Python 3.13 removed audioop; use the small fallback below.
+    audioop = None
+try:
+    import webrtcvad
+except ImportError:  # optional; energy VAD remains the fallback
+    webrtcvad = None
+import io
 import json
 import os
+import re
+import select
 import signal
 import subprocess
 import sys
@@ -33,10 +50,34 @@ import tempfile
 import threading
 import time
 import uuid
+import wave
+from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
 
 import requests
+
+CAPTURE_RATE = 48000
+CAPTURE_CHANNELS = 2
+CAPTURE_WIDTH = 2
+VAD_FRAME_SECONDS = 0.02
+
+GOODBYE_PHRASES = {
+    "goodbye",
+    "good bye",
+    "good by",
+    "bye",
+    "dag",
+    "doei",
+    "tot ziens",
+    "tot zien",
+    "totziens",
+    "tot weerziens",
+    "tot straks",
+    "vaarwel",
+    "einde",
+}
 
 
 def _load_env_file() -> None:
@@ -125,97 +166,286 @@ def error_detail(response: requests.Response) -> str:
         return response.text[:300]
 
 
-def create_game(base_url: str, token: str, args) -> str:
-    payload = {
-        "game_type": "word_game",
-        "subject": args.subject,
-        "players": [p.strip() for p in args.players.split(",") if p.strip()],
-        "max_turns": args.max_turns,
-    }
-    response = requests.post(
-        f"{base_url}/v1/games",
-        headers={**api_headers(token), "Content-Type": "application/json"},
-        json=payload,
-        timeout=30,
-    )
-    if response.status_code != 200:
-        raise RuntimeError(
-            f"game creation failed ({response.status_code}): "
-            f"{error_detail(response)}"
+def is_goodbye(text: str) -> bool:
+    """Return True for an explicit spoken session-ending phrase."""
+    clean = re.sub(r"[^\w\s]", "", text.lower()).strip()
+    clean = re.sub(r"\s+", " ", clean)
+    return clean in GOODBYE_PHRASES
+
+
+def wav_from_frames(frames: list[bytes], path: str) -> str:
+    """Wrap raw 48 kHz stereo PCM frames in a WAV file for the agent."""
+    with wave.open(path, "wb") as handle:
+        handle.setnchannels(CAPTURE_CHANNELS)
+        handle.setsampwidth(CAPTURE_WIDTH)
+        handle.setframerate(CAPTURE_RATE)
+        handle.writeframes(b"".join(frames))
+    return path
+
+
+class EnergyVAD:
+    """Small local endpointing VAD for continuous conversation capture.
+
+    This is deliberately dependency-free.  It tracks the room's noise floor,
+    finds a sustained speech onset, keeps a pre-roll, and returns a complete
+    utterance after a trailing silence.  The agent still performs the real STT;
+    this only decides which audio to upload.
+    """
+
+    def __init__(
+        self,
+        *,
+        min_speech_ms: int = 80,
+        end_silence_ms: int = 700,
+        pre_roll_ms: int = 300,
+        max_utterance_seconds: float = 15.0,
+    ):
+        frame_ms = int(VAD_FRAME_SECONDS * 1000)
+        self.frame_bytes = int(
+            CAPTURE_RATE * CAPTURE_CHANNELS * CAPTURE_WIDTH * VAD_FRAME_SECONDS
         )
-    body = response.json()
-    print(f"Game {body['game_id']}: {body['narration']}")
-    save_state(
-        {
-            "base_url": base_url,
-            "game_id": body["game_id"],
-            "player_id": args.player_id,
-        }
-    )
-    return body["game_id"]
+        self.min_speech_frames = max(1, min_speech_ms // frame_ms)
+        self.end_silence_frames = max(1, end_silence_ms // frame_ms)
+        self.max_frames = max(
+            1, int(max_utterance_seconds / VAD_FRAME_SECONDS)
+        )
+        self.pre_roll = deque(maxlen=max(1, pre_roll_ms // frame_ms))
+        self.calibration_frames = max(1, 1000 // frame_ms)
+        self.calibration_values: list[tuple[int, int]] = []
+        self.calibrated = False
+        self.noise_floor = 100.0
+        self.noise_peak = 100.0
+        self.vad = webrtcvad.Vad(3) if webrtcvad is not None else None
+        self.speech_run = 0
+        self.silence_run = 0
+        self.speaking = False
+        self.frames: list[bytes] = []
 
+    def reset(self) -> None:
+        self.speech_run = 0
+        self.silence_run = 0
+        self.speaking = False
+        self.frames = []
+        self.pre_roll.clear()
+        # Keep the learned room floor; a new session usually starts in the
+        # same room, and recalibrating on every utterance would be surprising.
+        self.calibrated = True
+        self.calibration_values = []
 
-def resolve_game(base_url: str, token: str, args) -> str:
-    if args.game_id:
-        game_id = args.game_id
-    elif args.new_game:
-        game_id = create_game(base_url, token, args)
-    else:
-        state = load_state()
-        game_id = state.get("game_id", "")
-        if not game_id:
-            raise RuntimeError(
-                "no saved game; run with --new-game (or pass --game-id)"
+    def _rms(self, frame: bytes) -> int:
+        if audioop is not None:
+            return int(audioop.rms(frame, CAPTURE_WIDTH))
+        from array import array
+
+        samples = array("h")
+        samples.frombytes(frame)
+        if sys.byteorder != "little":
+            samples.byteswap()
+        if not samples:
+            return 0
+        return int(
+            (sum(int(sample) * int(sample) for sample in samples) / len(samples))
+            ** 0.5
+        )
+
+    def _peak(self, frame: bytes) -> int:
+        if audioop is not None:
+            return int(audioop.max(frame, CAPTURE_WIDTH))
+        from array import array
+
+        samples = array("h")
+        samples.frombytes(frame)
+        if sys.byteorder != "little":
+            samples.byteswap()
+        return int(max((abs(int(sample)) for sample in samples), default=0))
+
+    def _is_speech_frame(self, frame: bytes, rms: int, peak: int) -> bool:
+        """Reject noise bursts before the real STT request.
+
+        WebRTC VAD is optional.  The RMS/peak ratio is a cheap guard against
+        the broadband startup/ambient transients that the energy detector
+        otherwise mistakes for speech.
+        """
+        if peak <= 0 or (rms / peak) < 0.35:
+            return False
+        if self.vad is None:
+            threshold = max(250, int(self.noise_floor * 2.5))
+            peak_threshold = max(600, int(self.noise_peak * 1.5))
+            return rms >= threshold or peak >= peak_threshold
+
+        # Pick the stronger channel for VAD; the HAT can present the two
+        # channels with opposite polarity, which makes an average unreliable.
+        if audioop is not None:
+            left = audioop.tomono(frame, CAPTURE_WIDTH, 1, 0)
+            right = audioop.tomono(frame, CAPTURE_WIDTH, 0, 1)
+            mono = (
+                left
+                if audioop.rms(left, CAPTURE_WIDTH)
+                >= audioop.rms(right, CAPTURE_WIDTH)
+                else right
             )
-    if args.game_id or args.new_game:
-        save_state(
-            {
-                "base_url": base_url,
-                "game_id": game_id,
-                "player_id": args.player_id,
-            }
+        else:
+            mono = frame[:: CAPTURE_CHANNELS * CAPTURE_WIDTH]
+        return bool(self.vad.is_speech(mono, CAPTURE_RATE))
+
+    def feed(self, frame: bytes) -> bytes | None:
+        rms = self._rms(frame)
+        peak = self._peak(frame)
+
+        if not self.calibrated:
+            self.calibration_values.append((rms, peak))
+            if len(self.calibration_values) < self.calibration_frames:
+                return None
+            # Use a low percentile of the startup window.  The first arecord
+            # frames contain a decaying transient; a median/mean would keep it.
+            ordered_rms = sorted(item[0] for item in self.calibration_values)
+            ordered_peak = sorted(item[1] for item in self.calibration_values)
+            floor_index = max(0, int(len(ordered_rms) * 0.30) - 1)
+            self.noise_floor = max(80.0, float(ordered_rms[floor_index]))
+            self.noise_peak = max(100.0, float(ordered_peak[floor_index]))
+            self.calibrated = True
+            self.calibration_values = []
+            return None
+
+        speech_frame = self._is_speech_frame(frame, rms, peak)
+
+        if not self.speaking:
+            self.pre_roll.append(frame)
+            if speech_frame:
+                self.speech_run += 1
+            else:
+                self.speech_run = 0
+                # Learn the background level only while there is no speech.
+                if rms < max(250, self.noise_floor * 3):
+                    self.noise_floor = (self.noise_floor * 0.95) + (rms * 0.05)
+                if peak < max(600, self.noise_peak * 2):
+                    self.noise_peak = (self.noise_peak * 0.95) + (peak * 0.05)
+
+            if self.speech_run >= self.min_speech_frames:
+                self.speaking = True
+                self.silence_run = 0
+                self.frames = list(self.pre_roll)
+                self.pre_roll.clear()
+            return None
+
+        self.frames.append(frame)
+        if not speech_frame:
+            self.silence_run += 1
+        else:
+            self.silence_run = 0
+
+        if (
+            self.silence_run >= self.end_silence_frames
+            or len(self.frames) >= self.max_frames
+        ):
+            utterance = b"".join(self.frames)
+            self.reset()
+            return utterance
+        return None
+
+class ContinuousCapture:
+    """Run arecord continuously and expose fixed-size raw PCM frames."""
+
+    def __init__(self, device: str):
+        self.frame_bytes = int(
+            CAPTURE_RATE * CAPTURE_CHANNELS * CAPTURE_WIDTH * VAD_FRAME_SECONDS
         )
-    return game_id
+        self.process = subprocess.Popen(
+            [
+                "arecord", "-q", "-D", device,
+                "-c", str(CAPTURE_CHANNELS),
+                "-r", str(CAPTURE_RATE),
+                "-f", "S16_LE", "-t", "raw",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+
+    def read_frame(self) -> bytes:
+        if self.process.stdout is None:
+            raise RuntimeError("arecord has no stdout")
+        chunks: list[bytes] = []
+        remaining = self.frame_bytes
+        while remaining:
+            chunk = self.process.stdout.read(remaining)
+            if not chunk:
+                raise RuntimeError("arecord stopped unexpectedly")
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+
+    def pause(self) -> None:
+        if self.process.poll() is None:
+            self.process.send_signal(signal.SIGSTOP)
+
+    def resume(self) -> None:
+        if self.process.poll() is not None:
+            raise RuntimeError("arecord stopped while playback was active")
+        self.process.send_signal(signal.SIGCONT)
+        if self.process.stdout is not None:
+            # Discard frames buffered while the microphone was paused.
+            while select.select([self.process.stdout], [], [], 0)[0]:
+                if not self.process.stdout.read1(65536):
+                    break
+
+    def close(self) -> None:
+        if self.process.poll() is None:
+            self.process.send_signal(signal.SIGINT)
+            try:
+                self.process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=3)
 
 
-def record_button(path: str, pin: int, args) -> float | None:
-    import RPi.GPIO as GPIO
+def wait_for_session_start(args) -> bool:
+    """Wait for a deliberate short press; ignore long holds."""
+    import RPi.GPIO as GPIO  # noqa: N813
 
     GPIO.setmode(GPIO.BCM)
     GPIO.setwarnings(False)
-    GPIO.setup(pin, GPIO.IN, pull_up_down=GPIO.PUD_UP)
+    GPIO.setup(args.button_pin, GPIO.IN, pull_up_down=GPIO.PUD_UP)
     _setup_led(GPIO, args)
-    print(f"Hold the arcade button (GPIO{pin}), speak, release. Ctrl-C to stop.")
+    print(
+        f"Short-press the arcade button (GPIO{args.button_pin}) "
+        "to start a conversation. Ctrl-C to stop."
+    )
     try:
-        while GPIO.input(pin):
-            time.sleep(0.02)
-        started = time.monotonic()
-        _led_on(GPIO, args)
-        recorder = subprocess.Popen(
-            [
-                "arecord", "-q", "-D", args.mic_device,
-                "-c", "2", "-r", "48000", "-f", "S16_LE", "-t", "wav", path,
-            ]
-        )
-        print("recording …")
-        while not GPIO.input(pin) and time.monotonic() - started < 28:
-            time.sleep(0.02)
-        time.sleep(0.15)
-        recorder.send_signal(signal.SIGINT)
-        try:
-            recorder.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            recorder.kill()
-        _led_off(GPIO, args)
-        duration = time.monotonic() - started
-        if duration < 0.35:
-            print("too short; discarded")
-            return None
-        print(f"recorded {duration:.1f}s")
-        return duration
+        while True:
+            while GPIO.input(args.button_pin):
+                time.sleep(0.02)
+            pressed = time.monotonic()
+            while not GPIO.input(args.button_pin):
+                time.sleep(0.02)
+            duration = time.monotonic() - pressed
+            if duration <= 0.8:
+                return True
+            print("Long press ignored; use a short press to start.")
     finally:
         _led_off(GPIO, args)
-        GPIO.cleanup([pin, args.led_pin] if args.led_pin else pin)
+        GPIO.cleanup(args.button_pin)
+
+
+def set_session_led(args, on: bool) -> None:
+    """Set the arcade LED after play_wav has cleaned up its GPIO pins."""
+    if not args.led_pin:
+        return
+    import RPi.GPIO as GPIO  # noqa: N813
+
+    GPIO.setmode(GPIO.BCM)
+    GPIO.setwarnings(False)
+    GPIO.setup(args.led_pin, GPIO.OUT)
+    GPIO.output(
+        args.led_pin, _led_on_level(args) if on else _led_off_level(args)
+    )
+    if not on:
+        GPIO.cleanup(args.led_pin)
+
+
+
+
+
+
 
 
 def record_fixed(path: str, seconds: float, args) -> float:
@@ -244,33 +474,6 @@ def record_fixed(path: str, seconds: float, args) -> float:
     return seconds
 
 
-def identify_speaker(base_url: str, token: str, path: str) -> str | None:
-    with open(path, "rb") as handle:
-        response = requests.post(
-            f"{base_url}/v1/speakers/identify",
-            headers=api_headers(token),
-            files={"file": ("turn.wav", handle, "audio/wav")},
-            timeout=60,
-        )
-    if response.status_code != 200:
-        print(
-            f"speaker ID unavailable ({response.status_code}); "
-            "using configured player"
-        )
-        return None
-    body = response.json()
-    if body.get("matched"):
-        print(
-            f"speaker: {body.get('name')} ({body.get('player_id')}) "
-            f"score {body.get('score'):.3f}"
-        )
-        return str(body["player_id"])
-    score = body.get("score")
-    if score is not None:
-        print(f"speaker: no match (best {score:.3f}); using configured player")
-    else:
-        print("speaker: no match; using configured player")
-    return None
 
 
 def print_timings(response) -> None:
@@ -335,69 +538,8 @@ def play_wav(path: str, args) -> bool:
                 GPIO.cleanup(pins)
 
 
-def turn(
-    base_url: str,
-    token: str,
-    audio_path: str,
-    game_id: str,
-    player_id: str,
-    args,
-) -> None:
-    if args.identify:
-        identified = identify_speaker(base_url, token, audio_path)
-        if identified:
-            player_id = identified
-    print(f"sending {audio_path} …")
-    with open(audio_path, "rb") as handle:
-        response = requests.post(
-            f"{base_url}/v1/turn",
-            headers=api_headers(token),
-            files={"file": ("turn.wav", handle, "audio/wav")},
-            data={"game_id": game_id, "player_id": player_id},
-            timeout=120,
-        )
-    if response.status_code != 200:
-        print(f"turn failed ({response.status_code}): {error_detail(response)}")
-        return
-    transcript = unquote(response.headers.get("X-Madam-Transcript", ""))
-    reply = unquote(response.headers.get("X-Madam-Reply", ""))
-    returned_game = response.headers.get("X-Madam-Game-Id", "")
-    cache = response.headers.get("X-Madam-TTS-Cache", "")
-    print(f"heard: {transcript!r}")
-    print(f"madam: {reply}")
-    if cache:
-        print(f"(TTS cache: {cache})")
-    print_timings(response)
-    if returned_game:
-        save_state(
-            {
-                "base_url": base_url,
-                "game_id": returned_game,
-                "player_id": player_id,
-            }
-        )
-    path = tempfile.NamedTemporaryFile(
-        prefix="madam-reply-", suffix=".wav", delete=False
-    ).name
-    Path(path).write_bytes(response.content)
-    print(f"reply audio: {path}")
-    play_wav(path, args)
 
 
-def text_mode(
-    base_url: str, token: str, text: str, game_id: str, player_id: str
-) -> None:
-    response = requests.post(
-        f"{base_url}/v1/agent",
-        headers={**api_headers(token), "Content-Type": "application/json"},
-        json={"text": text, "game_id": game_id, "player_id": player_id},
-        timeout=60,
-    )
-    if response.status_code != 200:
-        print(f"agent failed ({response.status_code}): {error_detail(response)}")
-        return
-    body = response.json()
-    print(f"madam: {body['reply']}")
 
 
 def resolve_session(base_url: str, args) -> str:
@@ -412,6 +554,74 @@ def resolve_session(base_url: str, args) -> str:
         state.update({"base_url": base_url, "session_id": session_id})
         save_state(state)
     return session_id
+
+
+def session_is_active(base_url: str, token: str, session_id: str) -> bool:
+    if not session_id:
+        return False
+    try:
+        response = requests.get(
+            f"{base_url}/v1/assistant/sessions/{session_id}",
+            headers=api_headers(token),
+            timeout=10,
+        )
+    except requests.RequestException:
+        return False
+    if response.status_code != 200:
+        return False
+    try:
+        return str(response.json().get("session", {}).get("status")) == "active"
+    except ValueError:
+        return False
+
+
+def create_assistant_session(
+    base_url: str, token: str, player_id: str
+) -> str | None:
+    """Create a server-owned session at the start of a mic session."""
+    try:
+        response = requests.post(
+            f"{base_url}/v1/assistant/sessions",
+            headers={**api_headers(token), "Content-Type": "application/json"},
+            json={"player_id": player_id},
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        print(f"session create failed: {exc}")
+        return None
+    if response.status_code != 200:
+        print(
+            f"session create failed ({response.status_code}): "
+            f"{error_detail(response)}"
+        )
+        return None
+    session_id = str(response.json().get("id", "")).strip()
+    return session_id or None
+
+
+def end_assistant_session(
+    base_url: str, token: str, session_id: str, reason: str = "client fallback"
+) -> bool:
+    """Best-effort archive/close when the client ends a session itself."""
+    if not session_id:
+        return False
+    try:
+        response = requests.post(
+            f"{base_url}/v1/assistant/sessions/{session_id}/end",
+            headers={**api_headers(token), "Content-Type": "application/json"},
+            json={"reason": reason},
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        print(f"session end failed: {exc}")
+        return False
+    if response.status_code != 200:
+        print(
+            f"session end failed ({response.status_code}): "
+            f"{error_detail(response)}"
+        )
+        return False
+    return True
 
 
 def assistant_text(
@@ -448,6 +658,21 @@ def assistant_text(
         save_state(state)
 
 
+@dataclass
+class AssistantTurnOutcome:
+    path: str
+    transcript: str
+    reply: str
+    session_id: str
+    session_ended: bool = False
+
+
+@dataclass
+class AssistantSteerOutcome:
+    transcript: str
+    session_ended: bool = False
+
+
 def assistant_turn_fetch(
     base_url: str,
     token: str,
@@ -455,7 +680,7 @@ def assistant_turn_fetch(
     session_id: str,
     player_id: str,
     args,
-) -> str | None:
+) -> AssistantTurnOutcome | None:
     print(f"sending {audio_path} …")
     with open(audio_path, "rb") as handle:
         response = requests.post(
@@ -474,6 +699,8 @@ def assistant_turn_fetch(
     transcript = unquote(response.headers.get("X-Madam-Transcript", ""))
     reply = unquote(response.headers.get("X-Madam-Reply", ""))
     returned_session = response.headers.get("X-Madam-Session-Id", "")
+    ended_header = response.headers.get("X-Madam-Session-Ended", "")
+    session_ended = ended_header.strip().lower() == "true"
     cache = response.headers.get("X-Madam-TTS-Cache", "")
     print(f"heard: {transcript!r}")
     print(f"madam: {reply}")
@@ -495,7 +722,13 @@ def assistant_turn_fetch(
     ).name
     Path(path).write_bytes(response.content)
     print(f"reply audio: {path}")
-    return path
+    return AssistantTurnOutcome(
+        path=path,
+        transcript=transcript,
+        reply=reply,
+        session_id=returned_session or session_id,
+        session_ended=session_ended,
+    )
 
 
 def assistant_turn(
@@ -506,11 +739,11 @@ def assistant_turn(
     player_id: str,
     args,
 ) -> None:
-    path = assistant_turn_fetch(
+    outcome = assistant_turn_fetch(
         base_url, token, audio_path, session_id, player_id, args
     )
-    if path:
-        play_wav(path, args)
+    if outcome:
+        play_wav(outcome.path, args)
 
 
 def assistant_steer_turn(
@@ -519,7 +752,7 @@ def assistant_steer_turn(
     audio_path: str,
     session_id: str,
     args,
-) -> bool:
+) -> AssistantSteerOutcome | None:
     print(f"sending steer {audio_path} …")
     with open(audio_path, "rb") as handle:
         response = requests.post(
@@ -534,124 +767,164 @@ def assistant_steer_turn(
             f"assistant steer failed ({response.status_code}): "
             f"{error_detail(response)}"
         )
-        return False
+        return None
     body = response.json()
-    print(f"steer heard: {body.get('transcript', '')!r}")
-    return True
+    transcript = str(body.get("transcript", ""))
+    print(f"steer heard: {transcript!r}")
+    return AssistantSteerOutcome(
+        transcript=transcript,
+        session_ended=bool(body.get("session_ended")),
+    )
 
 
-def record_button_until(
-    path: str,
-    pin: int,
+
+
+def _write_utterance(path: str, frames: list[bytes]) -> str:
+    return wav_from_frames(frames, path)
+
+
+def _run_conversation_session(
+    base_url: str,
+    token: str,
+    session_id: str,
+    player_id: str,
     args,
-    done: threading.Event,
-) -> float | None:
-    """Record a steering clip unless the original request finishes first."""
-    import RPi.GPIO as GPIO
-
-    GPIO.setmode(GPIO.BCM)
-    GPIO.setwarnings(False)
-    GPIO.setup(pin, GPIO.IN, pull_up_down=GPIO.PUD_UP)
-    _setup_led(GPIO, args)
+) -> tuple[str, bool]:
+    """Run one continuous listening session until the server ends it."""
+    capture = ContinuousCapture(args.mic_device)
+    vad = EnergyVAD(
+        min_speech_ms=args.vad_min_speech_ms,
+        end_silence_ms=args.vad_end_silence_ms,
+    )
+    done = threading.Event()
+    outcome: list[AssistantTurnOutcome | None] = [None]
+    request_active = False
+    pending_goodbye = False
+    listening = False
+    print(
+        "session started; calibrating room noise, please wait for the LED "
+        "before speaking."
+    )
+    set_session_led(args, False)
     try:
-        while GPIO.input(pin) and not done.is_set():
-            time.sleep(0.02)
-        if done.is_set():
-            return None
-        started = time.monotonic()
-        _led_on(GPIO, args)
-        recorder = subprocess.Popen(
-            [
-                "arecord", "-q", "-D", args.mic_device,
-                "-c", "2", "-r", "48000", "-f", "S16_LE", "-t", "wav", path,
-            ]
-        )
-        print("recording steer …")
-        while (
-            not GPIO.input(pin)
-            and not done.is_set()
-            and time.monotonic() - started < 28
-        ):
-            time.sleep(0.02)
-        time.sleep(0.15)
-        recorder.send_signal(signal.SIGINT)
-        try:
-            recorder.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            recorder.kill()
-        _led_off(GPIO, args)
-        duration = time.monotonic() - started
-        if duration < 0.35:
-            print("steer too short; discarded")
-            return None
-        print(f"recorded steer {duration:.1f}s")
-        return duration
+        while True:
+            if done.is_set():
+                request_active = False
+                value = outcome[0]
+                outcome[0] = None
+                done.clear()
+                if value is not None:
+                    capture.pause()
+                    play_wav(value.path, args)
+                    capture.resume()
+                    vad.reset()
+                    set_session_led(args, True)
+                    listening = True
+                    session_id = value.session_id or session_id
+                    if value.session_ended or pending_goodbye or is_goodbye(
+                        value.transcript
+                    ):
+                        if not value.session_ended:
+                            end_assistant_session(
+                                base_url, token, session_id, "client goodbye"
+                            )
+                        print("session ended by assistant." if value.session_ended
+                              else "session ended by client fallback.")
+                        return session_id, True
+                continue
+
+            frame = capture.read_frame()
+            utterance = vad.feed(frame)
+            if vad.calibrated and not listening:
+                set_session_led(args, True)
+                listening = True
+                print("listening; speak naturally. The assistant will end the session when asked.")
+            if utterance is None:
+                continue
+
+            utterance_path = tempfile.NamedTemporaryFile(
+                prefix="madam-utterance-", suffix=".wav", delete=False
+            ).name
+            _write_utterance(utterance_path, [utterance])
+
+            if request_active:
+                # Cline is still working: keep the user's words in the same
+                # run instead of starting a competing turn.
+                steer = assistant_steer_turn(
+                    base_url, token, utterance_path, session_id, args
+                )
+                if steer is not None:
+                    if steer.session_ended or is_goodbye(steer.transcript):
+                        pending_goodbye = True
+                continue
+
+            request_active = True
+
+            def worker(path: str = utterance_path) -> None:
+                try:
+                    outcome[0] = assistant_turn_fetch(
+                        base_url, token, path, session_id, player_id, args
+                    )
+                except Exception as exc:  # noqa: BLE001 - keep session alive
+                    print(f"assistant request failed: {exc}")
+                finally:
+                    done.set()
+
+            threading.Thread(target=worker, daemon=True).start()
     finally:
-        _led_off(GPIO, args)
-        GPIO.cleanup([pin, args.led_pin] if args.led_pin else pin)
+        capture.close()
+        set_session_led(args, False)
 
 
-def assistant_button_loop(
+def assistant_conversation_loop(
     base_url: str,
     token: str,
     session_id: str,
     player_id: str,
     args,
 ) -> int:
-    if not session_id:
-        # Generate a client-side id before the first request so steering can
-        # address the active session while that first request is still running.
-        session_id = f"client-{uuid.uuid4().hex}"
-        state = load_state()
-        state.update(
-            {
-                "base_url": base_url,
-                "session_id": session_id,
-                "player_id": player_id,
-            }
-        )
-        save_state(state)
-    path = tempfile.NamedTemporaryFile(
-        prefix="madam-turn-", suffix=".wav", delete=False
-    ).name
+    """Start one server-owned tap-to-talk session at a time."""
+    explicit_resume = session_id
     while True:
         try:
-            recorded = record_button(path, args.button_pin, args)
-            if recorded is None:
-                continue
-            done = threading.Event()
-            result: dict[str, str | None] = {"path": None}
-
-            def worker() -> None:
-                try:
-                    result["path"] = assistant_turn_fetch(
-                        base_url, token, path, session_id, player_id, args
-                    )
-                except Exception as exc:  # noqa: BLE001 - keep button loop alive
-                    print(f"assistant request failed: {exc}")
-                finally:
-                    done.set()
-
-            threading.Thread(target=worker, daemon=True).start()
-            steer_path = tempfile.NamedTemporaryFile(
-                prefix="madam-steer-", suffix=".wav", delete=False
-            ).name
-            while not done.is_set():
-                steer_recorded = record_button_until(
-                    steer_path, args.button_pin, args, done
-                )
-                if steer_recorded is not None:
-                    assistant_steer_turn(
-                        base_url, token, steer_path, session_id, args
-                    )
-            if result["path"]:
-                play_wav(result["path"], args)
-            session_id = str(load_state().get("session_id", session_id))
+            if not wait_for_session_start(args):
+                return 0
+            session_id = explicit_resume or create_assistant_session(
+                base_url, token, player_id
+            )
+            explicit_resume = ""
+            if not session_id:
+                # Preserve voice functionality if session creation is down;
+                # the server will create this fallback ID on first turn.
+                session_id = f"client-{uuid.uuid4().hex}"
+            state = load_state()
+            state.update(
+                {
+                    "base_url": base_url,
+                    "session_id": session_id,
+                    "player_id": player_id,
+                }
+            )
+            save_state(state)
+            session_id, ended = _run_conversation_session(
+                base_url, token, session_id, player_id, args
+            )
+            if ended:
+                state = load_state()
+                state.pop("session_id", None)
+                save_state(state)
             if args.once:
                 return 0
         except KeyboardInterrupt:
             print("\nstopped")
             return 0
+        except Exception as exc:  # noqa: BLE001 - keep the client service alive
+            print(f"session failed: {exc}")
+            time.sleep(0.5)
+            if args.once:
+                return 1
+
+
 
 
 def main() -> int:
@@ -661,17 +934,14 @@ def main() -> int:
     )
     parser.add_argument("--token", default=env("MADAM_DEVICE_TOKEN"))
     parser.add_argument(
-        "--mode", choices=("game", "assistant"),
-        default=env("MADAM_MODE", "game"),
+        "--mode",
+        choices=("assistant",),
+        default="assistant",
+        help="Conversation mode; game mode has been retired in favour of the agent.",
     )
     parser.add_argument("--session-id", default="")
     parser.add_argument("--new-session", action="store_true")
     parser.add_argument("--player-id", default=env("MADAM_PLAYER_ID", "p1"))
-    parser.add_argument("--game-id", default="")
-    parser.add_argument("--new-game", action="store_true")
-    parser.add_argument("--players", default=env("MADAM_PLAYERS", "Vic"))
-    parser.add_argument("--subject", default=env("MADAM_SUBJECT", "dieren"))
-    parser.add_argument("--max-turns", type=int, default=100)
     parser.add_argument(
         "--mic-device", default=env("MADAM_MIC_DEVICE", DEFAULT_MIC)
     )
@@ -694,18 +964,23 @@ def main() -> int:
         default=env("MADAM_LED_ACTIVE_LOW", "0").lower()
         in {"1", "true", "yes", "on"},
     )
+    parser.add_argument(
+        "--vad-min-speech-ms",
+        type=int,
+        default=int(env("MADAM_VAD_MIN_SPEECH_MS", "80")),
+    )
+    parser.add_argument(
+        "--vad-end-silence-ms",
+        type=int,
+        default=int(env("MADAM_VAD_END_SILENCE_MS", "700")),
+    )
     parser.add_argument("--file", help="upload this WAV once instead of recording")
     parser.add_argument(
         "--record-seconds", type=float, help="fixed-length record once"
     )
+    parser.add_argument("--text", help="send text once")
     parser.add_argument(
-        "--text", help="send text once (game agent or assistant mode)"
-    )
-    parser.add_argument(
-        "--once", action="store_true", help="one button turn, then exit"
-    )
-    parser.add_argument(
-        "--identify", action="store_true", help="identify speaker before turn"
+        "--once", action="store_true", help="one conversation session, then exit"
     )
     parser.add_argument("--no-play", action="store_true")
     args = parser.parse_args()
@@ -714,69 +989,50 @@ def main() -> int:
         print("MADAM_DEVICE_TOKEN (or --token) is required", file=sys.stderr)
         return 2
     base_url = args.base_url.rstrip("/")
-    if args.mode == "assistant":
-        session_id = resolve_session(base_url, args)
-        if args.text:
-            assistant_text(
-                base_url, args.token, args.text, session_id, args.player_id
-            )
-            return 0
-        if args.file:
-            assistant_turn(
-                base_url, args.token, args.file, session_id,
-                args.player_id, args
-            )
-            return 0
-        if args.record_seconds:
-            path = tempfile.NamedTemporaryFile(
-                prefix="madam-turn-", suffix=".wav", delete=False
-            ).name
-            record_fixed(path, args.record_seconds, args)
-            assistant_turn(
-                base_url, args.token, path, session_id,
-                args.player_id, args
-            )
-            return 0
-        path = tempfile.NamedTemporaryFile(
-            prefix="madam-turn-", suffix=".wav", delete=False
-        ).name
-        return assistant_button_loop(
-            base_url, args.token, session_id, args.player_id, args
+    session_id = resolve_session(base_url, args)
+    if not args.session_id and not session_is_active(
+        base_url, args.token, session_id
+    ):
+        session_id = create_assistant_session(
+            base_url, args.token, args.player_id
+        ) or session_id
+        state = load_state()
+        state.update(
+            {
+                "base_url": base_url,
+                "session_id": session_id,
+                "player_id": args.player_id,
+            }
         )
-
-    try:
-        game_id = resolve_game(base_url, args.token, args)
-    except RuntimeError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
-
+        save_state(state)
     if args.text:
-        text_mode(base_url, args.token, args.text, game_id, args.player_id)
+        assistant_text(
+            base_url, args.token, args.text, session_id, args.player_id
+        )
         return 0
     if args.file:
-        turn(base_url, args.token, args.file, game_id, args.player_id, args)
+        assistant_turn(
+            base_url, args.token, args.file, session_id,
+            args.player_id, args
+        )
         return 0
     if args.record_seconds:
         path = tempfile.NamedTemporaryFile(
             prefix="madam-turn-", suffix=".wav", delete=False
         ).name
         record_fixed(path, args.record_seconds, args)
-        turn(base_url, args.token, path, game_id, args.player_id, args)
+        assistant_turn(
+            base_url, args.token, path, session_id,
+            args.player_id, args
+        )
         return 0
-
-    path = tempfile.NamedTemporaryFile(
-        prefix="madam-turn-", suffix=".wav", delete=False
-    ).name
-    while True:
-        try:
-            recorded = record_button(path, args.button_pin, args)
-            if recorded is not None:
-                turn(base_url, args.token, path, game_id, args.player_id, args)
-                if args.once:
-                    return 0
-        except KeyboardInterrupt:
-            print("\nstopped")
-            return 0
+    return assistant_conversation_loop(
+        base_url,
+        args.token,
+        args.session_id if args.session_id else "",
+        args.player_id,
+        args,
+    )
 
 
 if __name__ == "__main__":

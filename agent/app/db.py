@@ -95,7 +95,11 @@ CREATE TABLE IF NOT EXISTS rules_versions (
 CREATE TABLE IF NOT EXISTS assistant_sessions (
     id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    ended_at TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    title TEXT,
+    summary TEXT
 );
 
 CREATE TABLE IF NOT EXISTS assistant_messages (
@@ -137,6 +141,23 @@ class Database:
     def init(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            # Additive migration for databases created before session lifecycle.
+            columns = {
+                row["name"]
+                for row in conn.execute(
+                    "PRAGMA table_info(assistant_sessions)"
+                ).fetchall()
+            }
+            for name, definition in (
+                ("ended_at", "TEXT"),
+                ("status", "TEXT NOT NULL DEFAULT 'active'"),
+                ("title", "TEXT"),
+                ("summary", "TEXT"),
+            ):
+                if name not in columns:
+                    conn.execute(
+                        f"ALTER TABLE assistant_sessions ADD COLUMN {name} {definition}"
+                    )
 
 
 class GameRepository:
@@ -253,15 +274,45 @@ class AssistantRepository:
     def __init__(self, db: Database):
         self.db = db
 
-    def get_or_create(self, session_id: str | None = None) -> str:
+    def create(self, player_id: str | None = None) -> str:
         import uuid
 
-        session_id = session_id or uuid.uuid4().hex[:16]
+        session_id = uuid.uuid4().hex[:16]
+        now = utcnow()
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT INTO assistant_sessions "
+                "(id, created_at, updated_at, status) VALUES (?, ?, ?, 'active')",
+                (session_id, now, now),
+            )
+        return session_id
+
+    def get(self, session_id: str) -> dict[str, Any] | None:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT id, created_at, updated_at, ended_at, status, title, summary "
+                "FROM assistant_sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            result = dict(row)
+            result["message_count"] = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM assistant_messages WHERE session_id = ?",
+                    (session_id,),
+                ).fetchone()[0]
+            )
+        return result
+
+    def get_or_create(self, session_id: str | None = None) -> str:
+        if not session_id:
+            return self.create()
         now = utcnow()
         with self.db.connect() as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO assistant_sessions "
-                "(id, created_at, updated_at) VALUES (?, ?, ?)",
+                "(id, created_at, updated_at, status) VALUES (?, ?, ?, 'active')",
                 (session_id, now, now),
             )
             conn.execute(
@@ -280,6 +331,162 @@ class AssistantRepository:
                 (session_id, max(1, limit)),
             ).fetchall()
         return [dict(row) for row in reversed(rows)]
+
+    def messages(
+        self, session_id: str, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT role, text, created_at FROM assistant_messages "
+                "WHERE session_id = ? ORDER BY id ASC LIMIT ?",
+                (session_id, max(1, min(limit, 1000))),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list(
+        self,
+        *,
+        limit: int = 20,
+        status: str | None = None,
+        query: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status:
+            clauses.append("s.status = ?")
+            params.append(status)
+        if query:
+            like = f"%{query.strip()}%"
+            clauses.append(
+                "(s.title LIKE ? OR s.summary LIKE ? OR EXISTS ("
+                "SELECT 1 FROM assistant_messages m "
+                "WHERE m.session_id = s.id AND m.text LIKE ?))"
+            )
+            params.extend([like, like, like])
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        params.append(max(1, min(limit, 100)))
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT s.id, s.created_at, s.updated_at, s.ended_at, "
+                "s.status, s.title, s.summary, "
+                "(SELECT COUNT(*) FROM assistant_messages m "
+                " WHERE m.session_id = s.id) AS message_count "
+                "FROM assistant_sessions s" + where +
+                " ORDER BY s.updated_at DESC, s.id DESC LIMIT ?",
+                tuple(params),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def end(
+        self, session_id: str, reason: str | None = None
+    ) -> dict[str, Any] | None:
+        current = self.get(session_id)
+        if current is None:
+            return None
+        if current["status"] == "active":
+            now = utcnow()
+            title = current.get("title")
+            summary = current.get("summary")
+            with self.db.connect() as conn:
+                first = conn.execute(
+                    "SELECT text FROM assistant_messages "
+                    "WHERE session_id = ? AND role = 'user' "
+                    "ORDER BY id ASC LIMIT 1",
+                    (session_id,),
+                ).fetchone()
+                last = conn.execute(
+                    "SELECT text FROM assistant_messages "
+                    "WHERE session_id = ? AND role = 'assistant' "
+                    "ORDER BY id DESC LIMIT 1",
+                    (session_id,),
+                ).fetchone()
+                if first:
+                    title = title or str(first["text"]).strip()[:100]
+                if first or last:
+                    parts = []
+                    if first:
+                        parts.append(
+                            "Eerste vraag: "
+                            + str(first["text"]).strip()[:200]
+                        )
+                    if last:
+                        parts.append(
+                            "Laatste antwoord: "
+                            + str(last["text"]).strip()[:250]
+                        )
+                    summary = summary or " | ".join(parts)[:500]
+                conn.execute(
+                    "UPDATE assistant_sessions SET status = 'ended', "
+                    "ended_at = ?, updated_at = ?, title = ?, summary = ? "
+                    "WHERE id = ? AND status = 'active'",
+                    (now, now, title, summary, session_id),
+                )
+        return self.get(session_id)
+
+    def is_ended(self, session_id: str) -> bool:
+        current = self.get(session_id)
+        return current is not None and current["status"] != "active"
+
+    def finalize_metadata(self, session_id: str) -> None:
+        """Fill title/summary once the final assistant message is stored."""
+        with self.db.connect() as conn:
+            current = conn.execute(
+                "SELECT title, summary FROM assistant_sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
+            if current is None:
+                return
+            first = conn.execute(
+                "SELECT text FROM assistant_messages "
+                "WHERE session_id = ? AND role = 'user' ORDER BY id ASC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            last = conn.execute(
+                "SELECT text FROM assistant_messages "
+                "WHERE session_id = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            title = (
+                str(first["text"]).strip()[:100] if first else current["title"]
+            )
+            parts = []
+            if first:
+                parts.append(
+                    "Eerste vraag: " + str(first["text"]).strip()[:200]
+                )
+            if last:
+                parts.append(
+                    "Laatste antwoord: " + str(last["text"]).strip()[:250]
+                )
+            summary = " | ".join(parts)[:500] if parts else current["summary"]
+            conn.execute(
+                "UPDATE assistant_sessions SET title = ?, summary = ? WHERE id = ?",
+                (title, summary, session_id),
+            )
+
+    def abandon_stale(self, max_idle_minutes: int = 30) -> list[str]:
+        """Mark sessions whose client vanished; return their IDs for cleanup."""
+        from datetime import timedelta
+
+        cutoff = (
+            datetime.now(timezone.utc)
+            - timedelta(minutes=max(1, max_idle_minutes))
+        ).isoformat(timespec="seconds")
+        now = utcnow()
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT id FROM assistant_sessions "
+                "WHERE status = 'active' AND updated_at < ?",
+                (cutoff,),
+            ).fetchall()
+            session_ids = [str(row["id"]) for row in rows]
+            conn.execute(
+                "UPDATE assistant_sessions SET status = 'abandoned', "
+                "ended_at = ?, updated_at = ? "
+                "WHERE status = 'active' AND updated_at < ?",
+                (now, now, cutoff),
+            )
+        return session_ids
 
     def append(self, session_id: str, role: str, text: str) -> None:
         with self.db.connect() as conn:

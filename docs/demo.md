@@ -17,47 +17,39 @@ Expect `version: 0.4.0`, `stt_provider: google`, `tts_enabled: true`.
 On the Pi:
 
 ```bash
-/home/vic/km/madam_client.py --mode assistant --new-session --text "help"
-/home/vic/km/madam_client.py --mode assistant --text "Hoe laat is het?"
-/home/vic/km/madam_client.py --mode assistant --text "Wat is een capibara?"
+/home/vic/km/madam_client.py --new-session --text "help"
+/home/vic/km/madam_client.py --text "Hoe laat is het?"
+/home/vic/km/madam_client.py --text "Wat is een capibara?"
 ```
 
 The third call should retain the same session as the second.
 
-## 3. Voice assistant
+## 3. Voice conversation session
 
 ```bash
-/home/vic/km/madam_client.py --mode assistant --new-session
+/home/vic/km/madam_client.py --new-session
 ```
 
-Hold the arcade button, ask a question, release. The LED is on while
-recording/playing; the reply is spoken through the HAT speaker.
+Short-press the arcade button once to start a conversation. The client creates a
+new server-owned session, then captures continuously, detects complete
+utterances locally, and sends them to the assistant. The LED stays on while the
+session is listening. TTS playback pauses capture so the HAT does not hear its
+own speaker.
 
-While the agent is still thinking, hold the button again, say a steering
-instruction, and release. That clip is sent to the active Cline request; the
-final answer incorporates it. This is the voice equivalent of typing more
-input into a running Cline task.
+Ask naturally to stop (for example **“tot ziens”** or **“stop deze sessie”**).
+The agent calls `session-manager__session_end`; the server archives the
+transcript and returns a session-ended signal, and the client returns to
+tap-to-start. The HTTP API lists and reads archived sessions with dates and
+timestamps. A short press while the agent is not speaking deliberately does
+nothing, so an accidental tap does not end the session. A press during playback
+interrupts the reply.
 
-Good demo questions:
+While Cline is still running, new speech is sent through the existing steering
+path so the active agent run incorporates it instead of starting a competing
+turn.
 
-* “Hoe laat is het?”
-* “Wat is een capibara?”
-* “Wat is er recent nieuw over Arduino?”
-* “Zoek op wanneer de volgende Belgische feestdag is.”
-* “Wat kun je doen?”
-* “Herhaal dat.”
-
-Web questions use the local SearXNG service and return short answers with
-source names. Press the button during the reply to interrupt it.
-
-## 4. Word game
-
-```bash
-/home/vic/km/madam_client.py --new-game --players Vic
-```
-
-Hold, say a word, release. The deterministic game still owns legality and
-scores.
+Game mode has been retired as a separate client workflow: games are now normal
+assistant requests handled by the agent and its skills.
 
 ## 4. Teach a skill
 
@@ -77,9 +69,10 @@ skill to `active/` after activation. It does not execute Python code. See
 
 ## 5. Barge-in
 
-Start a longer spoken reply, then press the arcade button while it is playing.
-Playback should stop immediately and the client should begin a new recording
-turn. The LED goes from speaking to listening.
+Start a conversation session and ask a question. Press the arcade button while
+the reply is playing to stop playback. A press while the agent is not speaking is
+ignored, so it cannot accidentally end the session. Ask to stop to end the
+session; the agent-driven end signal archives it.
 
 ## 6. Timing
 

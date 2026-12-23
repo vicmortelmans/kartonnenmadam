@@ -49,6 +49,26 @@ class ClineAgentClient:
                 f"{response.text[:300]}"
             )
 
+    def close(self, session_id: str) -> None:
+        payload = {"session_id": session_id}
+        headers = {"content-type": "application/json"}
+        if self.internal_token:
+            headers["X-Madam-Internal"] = self.internal_token
+        try:
+            with httpx.Client(timeout=15) as client:
+                response = client.post(
+                    f"{self.base_url}/v1/session/close",
+                    headers=headers,
+                    json=payload,
+                )
+        except httpx.HTTPError as exc:
+            raise ClineError(f"Cline sidecar unavailable: {exc}") from exc
+        if response.status_code >= 400:
+            raise ClineError(
+                f"Cline sidecar HTTP {response.status_code}: "
+                f"{response.text[:300]}"
+            )
+
     def reply(self, text: str, session_id: str) -> ClineReply:
         payload = {"text": text, "session_id": session_id}
         headers = {"content-type": "application/json"}

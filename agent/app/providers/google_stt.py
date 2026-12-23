@@ -49,7 +49,27 @@ class GoogleSTT:
             raise STTError("Google STT needs 16-bit PCM")
         samples = np.frombuffer(frames, dtype="<i2")
         if channels == 2:
-            samples = samples.reshape(-1, 2).mean(axis=1)
+            stereo = samples.reshape(-1, 2)
+            left = stereo[:, 0]
+            right = stereo[:, 1]
+            # The ReSpeaker HAT can present the two capture channels with
+            # opposite polarity.  Averaging then cancels speech.  Use the
+            # stronger channel when they are clearly out of phase; otherwise
+            # retain the normal average.
+            left_energy = float(np.sqrt(np.mean(left.astype(np.float32) ** 2)))
+            right_energy = float(np.sqrt(np.mean(right.astype(np.float32) ** 2)))
+            correlation = 0.0
+            if left_energy and right_energy:
+                left_std = float(np.std(left.astype(np.float32)))
+                right_std = float(np.std(right.astype(np.float32)))
+                if left_std > 0 and right_std > 0:
+                    correlation = float(np.corrcoef(
+                        left.astype(np.float32), right.astype(np.float32)
+                    )[0, 1])
+            if correlation < 0.2:
+                samples = right if right_energy >= left_energy else left
+            else:
+                samples = stereo.mean(axis=1)
         mono = samples.astype("<i2")
         min_samples = int(self.min_seconds * rate)
         if mono.size < min_samples:

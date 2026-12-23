@@ -121,6 +121,7 @@ class AssistantTurnResult:
     stt_ms: float = 0.0
     agent_ms: float = 0.0
     tts_ms: float = 0.0
+    session_ended: bool = False
 
 
 class AssistantService:
@@ -145,6 +146,55 @@ class AssistantService:
         self.web = web
         self.skills = skills
         self.cline = cline
+
+    def create_session(self, player_id: str | None = None) -> dict[str, Any]:
+        for stale_id in self.repo.abandon_stale():
+            self._close_cline(stale_id)
+        session_id = self.repo.create(player_id)
+        return self.repo.get(session_id) or {"id": session_id}
+
+    def session_info(self, session_id: str) -> dict[str, Any] | None:
+        return self.repo.get(session_id)
+
+    def list_sessions(
+        self,
+        *,
+        limit: int = 20,
+        status: str | None = None,
+        query: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return self.repo.list(limit=limit, status=status, query=query)
+
+    def session_messages(
+        self, session_id: str, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        return self.repo.messages(session_id, limit=limit)
+
+    def end_session(
+        self,
+        session_id: str,
+        reason: str | None = None,
+        *,
+        close_runtime: bool = True,
+    ) -> dict[str, Any] | None:
+        session = self.repo.end(session_id, reason)
+        if session is not None and close_runtime:
+            self._close_cline(session_id)
+        return session
+
+    def is_session_ended(self, session_id: str) -> bool:
+        return self.repo.is_ended(session_id)
+
+    def _close_cline(self, session_id: str) -> None:
+        if self.cline is None or self.settings.assistant_backend != "cline":
+            return
+        close = getattr(self.cline, "close", None)
+        if close is None:
+            return
+        try:
+            close(session_id)
+        except Exception as exc:  # noqa: BLE001 - archive must not fail
+            logger.warning("Cline session close failed: %s", exc)
 
     def _direct_reply(
         self, text: str, session: str
@@ -439,6 +489,14 @@ class AssistantService:
     ) -> AssistantResponse:
         del player_id  # reserved for future per-player memory/tools
         session = self.repo.get_or_create(session_id)
+        session_info = self.repo.get(session)
+        if session_info is not None and session_info["status"] != "active":
+            return AssistantResponse(
+                session_id=session,
+                reply="Deze sessie is al afgelopen. Start een nieuwe sessie.",
+                tool="session",
+                session_ended=True,
+            )
         clean = text.strip()
         clean = re.sub(
             r"\bkranten\s+morgen\b", "De Morgen", clean, flags=re.IGNORECASE
@@ -702,6 +760,10 @@ class AssistantService:
             )
         self.repo.append(session, "user", clean)
         self.repo.append(session, "assistant", reply)
+        ended = self.repo.is_ended(session)
+        if ended:
+            self.repo.finalize_metadata(session)
+            self._close_cline(session)
         return AssistantResponse(
             session_id=session,
             reply=reply,
@@ -710,6 +772,7 @@ class AssistantService:
             status=response_status,
             question=response_question,
             request_id=response_request_id,
+            session_ended=ended,
         )
 
     def steer_text(self, text: str, session_id: str) -> str:
@@ -774,6 +837,7 @@ class AssistantService:
             stt_ms=round(stt_ms, 1),
             agent_ms=round(agent_ms, 1),
             tts_ms=round(tts_ms, 1),
+            session_ended=response.session_ended,
         )
 
         self.stt = stt
